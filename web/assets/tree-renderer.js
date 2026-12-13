@@ -8,6 +8,7 @@
  * - Clean transparent tree canvas for UI layering + full 1080x1920 opaque poster export
  */
 
+import { ensureFontLoaded, getFontById, getFontStack } from './fonts.js';
 import { getPaletteById } from './palettes.js';
 import { createCardPrng, randInt, randRange } from './prng.js';
 
@@ -848,8 +849,13 @@ function wrapTextLines(ctx, text, maxWidth) {
 /**
  * Export a full 1080x1920 high-resolution PNG poster (tree + recipient name + blessing)
  * ready for saving to Photos or sharing to WeChat Moments.
+ * Guarantees the selected card font is loaded before painting typography onto canvas.
  */
 export async function exportPosterPngBlob(model) {
+  const { palette, card } = model;
+  const cardFont = getFontById(card.font);
+  await ensureFontLoaded(cardFont.id);
+
   const W = 1080;
   const H = 1920;
   const canvas = document.createElement('canvas');
@@ -857,7 +863,6 @@ export async function exportPosterPngBlob(model) {
   canvas.height = H;
   const ctx = canvas.getContext('2d');
 
-  const { palette, card } = model;
   const bgPrng = createCardPrng({ ...card, seed: `${card.seed}|poster-sky` });
 
   // 1. Deep nocturnal gradient backdrop
@@ -913,8 +918,8 @@ export async function exportPosterPngBlob(model) {
   ctx.strokeRect(60, 60, W - 120, H - 120);
   ctx.restore();
 
-  // 4. Top header typography
-  const serifFont = '"Songti SC", "STSong", "Noto Serif CJK SC", "PingFang SC", Georgia, serif';
+  // 4. Top header typography (uses selected card font)
+  const cardFontStack = getFontStack(cardFont.id);
   const sansFont = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif';
 
   ctx.save();
@@ -926,14 +931,14 @@ export async function exportPosterPngBlob(model) {
   ctx.fillStyle = '#ffffff';
   ctx.shadowColor = palette.aura;
   ctx.shadowBlur = 22;
-  ctx.font = `600 54px ${serifFont}`;
-  ctx.fillText(`To ${card.name}`, W / 2, 212);
+  ctx.font = `400 58px ${cardFontStack}`;
+  ctx.fillText(`To ${card.name}`, W / 2, 214);
   ctx.restore();
 
   // 5. Render the exact deterministic procedural Christmas tree in full glory
   renderTreeToContext(ctx, model, { cx: W / 2, apexY: 365, treeH: 1030 }, 1);
 
-  // 6. Lower blessing typography block
+  // 6. Lower blessing typography block (uses selected card font)
   ctx.save();
   ctx.textAlign = 'center';
 
@@ -951,12 +956,12 @@ export async function exportPosterPngBlob(model) {
   ctx.stroke();
 
   // Wrapped blessing lines
-  ctx.font = `500 38px ${serifFont}`;
+  ctx.font = `400 40px ${cardFontStack}`;
   const lines = wrapTextLines(ctx, `“${card.blessing}”`, W - 210);
   ctx.fillStyle = 'rgba(255, 250, 255, 0.94)';
   ctx.shadowColor = rgbStr(palette.foliageMid, 0.45);
   ctx.shadowBlur = 12;
-  const lineHeight = 60;
+  const lineHeight = 62;
   const startY = 1602 - ((lines.length - 1) * lineHeight) * 0.2;
   lines.forEach((line, idx) => {
     ctx.fillText(line, W / 2, startY + idx * lineHeight);
@@ -966,7 +971,7 @@ export async function exportPosterPngBlob(model) {
   ctx.shadowBlur = 0;
   ctx.fillStyle = rgbStr(palette.foliageTip, 0.52);
   ctx.font = `400 22px ${sansFont}`;
-  ctx.fillText(`✦  ${palette.name}  ·  专属圣诞星光贺卡  ✦`, W / 2, 1812);
+  ctx.fillText(`✦  ${palette.name}  ·  ${cardFont.name}  ·  专属圣诞星光贺卡  ✦`, W / 2, 1812);
   ctx.restore();
 
   return new Promise((resolve, reject) => {

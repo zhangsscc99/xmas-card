@@ -4,6 +4,7 @@
  * Zero backend and zero localStorage dependency for restoring shared cards.
  */
 
+import { DEFAULT_FONT_ID, FONT_MAP, resolveFontId } from './fonts.js';
 import { PALETTE_MAP, pickDefaultBlessing, resolvePaletteId } from './palettes.js';
 import { createPrngFromString, generateRandomSeed } from './prng.js';
 
@@ -26,13 +27,22 @@ function sanitizeSeed(raw) {
 /**
  * Normalize raw form input into a fully deterministic card payload.
  */
-export function buildCardPayload({ name, blessing = '', paletteChoice = 'rose', seed = '' }) {
+export function buildCardPayload({
+  name,
+  blessing = '',
+  paletteChoice = 'rose',
+  fontChoice = DEFAULT_FONT_ID,
+  seed = '',
+}) {
   const safeName = clampText(name, MAX_NAME_LEN);
   const safeSeed = sanitizeSeed(seed) || generateRandomSeed();
 
   // Derive helper PRNG from seed + name for resolving 'random' palette & empty default blessing
   const helperPrng = createPrngFromString(`resolve|${safeSeed}|${safeName}|${paletteChoice}`);
   const palette = resolvePaletteId(paletteChoice, helperPrng);
+
+  const fontPrng = createPrngFromString(`resolve-font|${safeSeed}|${safeName}|${paletteChoice}|${fontChoice}`);
+  const font = resolveFontId(fontChoice, fontPrng);
 
   const safeBlessingRaw = clampText(blessing, MAX_BLESSING_LEN);
   const safeBlessing = safeBlessingRaw || pickDefaultBlessing(helperPrng);
@@ -41,18 +51,20 @@ export function buildCardPayload({ name, blessing = '', paletteChoice = 'rose', 
     name: safeName,
     blessing: safeBlessing,
     palette,
+    font,
     seed: safeSeed,
   };
 }
 
 /**
- * Encode card payload to a relative query string: ?n=...&m=...&c=...&s=...
+ * Encode card payload to a relative query string: ?n=...&m=...&c=...&f=...&s=...
  */
 export function encodeCardToSearch(card) {
   const params = new URLSearchParams();
   params.set('n', clampText(card.name, MAX_NAME_LEN));
   params.set('m', clampText(card.blessing, MAX_BLESSING_LEN));
   params.set('c', PALETTE_MAP[card.palette] ? card.palette : 'rose');
+  params.set('f', FONT_MAP[card.font] ? card.font : DEFAULT_FONT_ID);
   params.set('s', sanitizeSeed(card.seed) || 'xmas2026');
   return `?${params.toString()}`;
 }
@@ -81,12 +93,14 @@ export function parseCardFromSearch(search = window.location.search) {
   // Deterministic fallback seed if someone crafts a minimal URL with only ?n=...
   const seed = rawSeed || `u_${name}`;
   const rawPalette = (params.get('c') || 'random').trim().toLowerCase();
+  const rawFont = (params.get('f') || DEFAULT_FONT_ID).trim().toLowerCase();
   const rawBlessing = params.get('m') || '';
 
   return buildCardPayload({
     name,
     blessing: rawBlessing,
     paletteChoice: rawPalette,
+    fontChoice: rawFont,
     seed,
   });
 }
