@@ -1637,6 +1637,71 @@ textarea:focus-visible {
   flex: 1;
 }
 
+/* ==================== FULL-SCREEN SAVE PREVIEW OVERLAY ==================== */
+
+.save-preview-modal {
+  align-items: center;
+  padding: calc(20px + var(--safe-top)) 16px calc(20px + var(--safe-bottom));
+}
+
+.save-preview-sheet {
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 16px 16px 18px;
+  max-width: 360px;
+  max-height: calc(100dvh - 48px - var(--safe-top) - var(--safe-bottom));
+  gap: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78), 0 0 32px var(--accent-soft);
+}
+
+.save-preview-stage {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.save-preview-img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(60dvh, 500px);
+  aspect-ratio: 9 / 16;
+  object-fit: contain;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 0 22px var(--accent-soft);
+  -webkit-touch-callout: default;
+  -webkit-user-select: auto;
+  user-select: auto;
+  pointer-events: auto;
+  touch-action: auto;
+}
+
+.save-preview-hint {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--accent);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-align: center;
+  box-shadow: 0 0 16px var(--accent-soft);
+}
+
+.save-preview-subhint {
+  margin: -4px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-subtle);
+  text-align: center;
+}
+
 /* ==================== TOAST ==================== */
 
 .toast {

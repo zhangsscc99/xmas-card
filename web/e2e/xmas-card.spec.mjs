@@ -558,11 +558,53 @@ async function checkNoTofuRendered(page, family, sampleText) {
 }
 
 async function exportPosterViaUi(page, outPath) {
-  const downloadPromise = page.waitForEvent('download');
+  const isDesktop = await page.evaluate(() => {
+    const hasFineHover =
+      window.matchMedia('(hover: hover)').matches &&
+      window.matchMedia('(pointer: fine)').matches;
+    const hasCoarse = window.matchMedia('(pointer: coarse)').matches;
+    return hasFineHover && !hasCoarse && (navigator.maxTouchPoints || 0) === 0;
+  });
+
+  if (isDesktop) {
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('#btn-save-png').click();
+    const download = await downloadPromise;
+    await download.saveAs(outPath);
+    return fs.readFileSync(outPath);
+  }
+
+  // On touch/mobile contexts where headless Chrome's native navigator.share hangs without UI,
+  // capture the real PNG File passed into navigator.share({ files: [pngFile] }) as base64.
+  await page.evaluate(() => {
+    window.__CAPTURED_SHARE_B64__ = null;
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      value: (data) => Boolean(data && Array.isArray(data.files) && data.files.length > 0),
+    });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (data) => {
+        const file = data?.files?.[0];
+        if (!file) throw new Error('Expected PNG file in navigator.share');
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('FileReader failed'));
+          reader.readAsDataURL(file);
+        });
+        window.__CAPTURED_SHARE_B64__ = dataUrl.split(',')[1] || '';
+      },
+    });
+  });
   await page.locator('#btn-save-png').click();
-  const download = await downloadPromise;
-  await download.saveAs(outPath);
-  return fs.readFileSync(outPath);
+  await page.waitForFunction(() => typeof window.__CAPTURED_SHARE_B64__ === 'string', {
+    timeout: 15_000,
+  });
+  const b64 = await page.evaluate(() => window.__CAPTURED_SHARE_B64__);
+  const buf = Buffer.from(b64, 'base64');
+  fs.writeFileSync(outPath, buf);
+  return buf;
 }
 
 async function openShareUrlAndCollectHashes(
@@ -1405,6 +1447,301 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
         `recFont=${pLayout.recipientFontSize.toFixed(1)}px,blessFont=${pLayout.blessingFontSize.toFixed(1)}px) ` +
         `16+16_1080x1920_live(overlapPx=${hdRtl.metrics.textBoxTreeLuminousPixels},gapPx=${hdRtl.metrics.minHorizontalGapCss}) ` +
         `trunc41->16=PASS legacy40->16=PASS`
+    );
+  });
+
+  test('6. iOS 保存三档策略（Web Share 传 image/png、canShare=false 全屏预览长按层、桌面直接下载）+ 树态双按钮不互斥', async ({
+    browser,
+    baseURL,
+    page,
+  }) => {
+    const IOS_UA =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+    const cardQuery =
+      `/?n=${encodeURIComponent('小星')}&m=${encodeURIComponent('圣诞快乐，岁岁常安')}` +
+      '&c=custom-3acedf&f=longcang&d=rtl&s=iossave2026';
+
+    const openTreeInContext = async (ctxOpts, initScript = null) => {
+      const ctx = await browser.newContext(ctxOpts);
+      const p = await ctx.newPage();
+      const errs = [];
+      p.on('console', (msg) => {
+        if (msg.type() === 'error') errs.push(msg.text());
+      });
+      p.on('pageerror', (err) => errs.push(String(err)));
+      if (initScript) {
+        await p.addInitScript(initScript);
+      }
+      await p.goto(`${baseURL}${cardQuery}`, { waitUntil: 'networkidle' });
+      await expect(p.locator('body')).toHaveAttribute('data-state', 'envelope');
+      await expect(p.locator('body')).toHaveAttribute('data-font-ready', 'true');
+      await p.locator('#envelope-card').click();
+      await p.waitForFunction(
+        () => document.body.dataset.state === 'tree' && document.body.dataset.treeReady === 'true',
+        { timeout: 2500 }
+      );
+      return { ctx, p, errs };
+    };
+
+    // 6a. iOS simulated context (hasTouch + iOS UA) with mocked navigator.share -> receives 1 image/png File
+    const iosShare = await openTreeInContext(
+      {
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        userAgent: IOS_UA,
+      },
+      () => {
+        window.__SHARE_CALLS__ = [];
+        Object.defineProperty(navigator, 'canShare', {
+          configurable: true,
+          value: (data) => Boolean(data && Array.isArray(data.files) && data.files.length > 0),
+        });
+        Object.defineProperty(navigator, 'share', {
+          configurable: true,
+          value: async (data) => {
+            const filesMeta = [];
+            for (const f of data?.files || []) {
+              const dataUrl = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || ''));
+                reader.onerror = () => reject(new Error('FileReader failed'));
+                reader.readAsDataURL(f);
+              });
+              filesMeta.push({
+                name: f.name,
+                type: f.type,
+                size: f.size,
+                b64: dataUrl.split(',')[1] || '',
+              });
+            }
+            window.__SHARE_CALLS__.push({
+              title: data?.title || '',
+              text: data?.text || '',
+              files: filesMeta,
+            });
+          },
+        });
+      }
+    );
+
+    await iosShare.p.locator('#btn-save-png').click();
+    await iosShare.p.waitForFunction(() => window.__SHARE_CALLS__.length === 1, { timeout: 15_000 });
+    await expect(iosShare.p.locator('#toast')).toBeVisible();
+    await expect(iosShare.p.locator('#toast')).toContainText('已调用分享');
+    await expect(iosShare.p.locator('#save-preview-modal')).toBeHidden();
+    const shareCalls = await iosShare.p.evaluate(() => window.__SHARE_CALLS__);
+    expect(shareCalls).toHaveLength(1);
+    expect(shareCalls[0].files).toHaveLength(1);
+    expect(shareCalls[0].files[0].type).toBe('image/png');
+    expect(shareCalls[0].files[0].name).toMatch(/\.png$/);
+    const sharedBuf = Buffer.from(shareCalls[0].files[0].b64, 'base64');
+    expect(sharedBuf.length).toBeGreaterThan(MIN_PNG_BYTES);
+    expect(parsePngDimensions(sharedBuf)).toEqual({ width: 1080, height: 1920 });
+    expect(iosShare.errs).toEqual([]);
+    await iosShare.ctx.close();
+
+    // 6b. iOS simulated context with navigator.canShare returning false -> full-screen preview <img> 1080x1920 + "长按" hint + backdrop dismiss
+    const iosFallback = await openTreeInContext(
+      {
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        userAgent: IOS_UA,
+      },
+      () => {
+        Object.defineProperty(navigator, 'canShare', {
+          configurable: true,
+          value: () => false,
+        });
+      }
+    );
+
+    await iosFallback.p.locator('#btn-save-png').click();
+    await expect(iosFallback.p.locator('#save-preview-modal')).toBeVisible();
+    await expect(iosFallback.p.locator('#save-preview-img')).toBeVisible();
+    const previewInfo = await iosFallback.p.evaluate(() => {
+      const img = document.getElementById('save-preview-img');
+      const hint = document.getElementById('save-preview-hint');
+      return {
+        complete: img.complete,
+        naturalWidth: img.naturalWidth,
+        naturalHeight: img.naturalHeight,
+        hintText: hint ? hint.textContent.trim() : '',
+      };
+    });
+    expect(previewInfo.complete).toBe(true);
+    expect(previewInfo.naturalWidth).toBe(1080);
+    expect(previewInfo.naturalHeight).toBe(1920);
+    expect(previewInfo.hintText).toContain('长按');
+    await expect(iosFallback.p.locator('#toast')).toBeVisible();
+    await expect(iosFallback.p.locator('#toast')).toContainText('请长按图片保存');
+
+    // Click outer backdrop area -> closes preview overlay
+    await iosFallback.p.locator('#save-preview-backdrop').click({ position: { x: 8, y: 8 } });
+    await expect(iosFallback.p.locator('#save-preview-modal')).toBeHidden();
+    expect(iosFallback.errs).toEqual([]);
+    await iosFallback.ctx.close();
+
+    // 6c. iOS simulated context where navigator.share rejects (NotAllowedError) -> degrades cleanly to Tier 2 preview
+    const iosDegrade = await openTreeInContext(
+      {
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        userAgent: IOS_UA,
+      },
+      () => {
+        Object.defineProperty(navigator, 'canShare', {
+          configurable: true,
+          value: () => true,
+        });
+        Object.defineProperty(navigator, 'share', {
+          configurable: true,
+          value: async () => {
+            throw new DOMException('Gesture expired', 'NotAllowedError');
+          },
+        });
+      }
+    );
+
+    await iosDegrade.p.locator('#btn-save-png').click();
+    await expect(iosDegrade.p.locator('#save-preview-modal')).toBeVisible();
+    const degradeDims = await iosDegrade.p.evaluate(() => {
+      const img = document.getElementById('save-preview-img');
+      return { w: img.naturalWidth, h: img.naturalHeight };
+    });
+    expect(degradeDims).toEqual({ w: 1080, h: 1920 });
+    await iosDegrade.p.locator('#save-preview-backdrop').click({ position: { x: 8, y: 8 } });
+    await expect(iosDegrade.p.locator('#save-preview-modal')).toBeHidden();
+    expect(iosDegrade.errs).toEqual([]);
+    await iosDegrade.ctx.close();
+
+    // 6d. Desktop context (no mocks) -> direct <a download> event with 1080x1920, >80KB PNG
+    const desktopCtx = await openTreeInContext({
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: 1,
+      isMobile: false,
+      hasTouch: false,
+    });
+    const desktopTmp = uniqueTmpPath('poster-desktop');
+    const dlPromise = desktopCtx.p.waitForEvent('download');
+    await desktopCtx.p.locator('#btn-save-png').click();
+    const dl = await dlPromise;
+    await dl.saveAs(desktopTmp);
+    const desktopBuf = fs.readFileSync(desktopTmp);
+    fs.rmSync(desktopTmp, { force: true });
+    expect(parsePngDimensions(desktopBuf)).toEqual({ width: 1080, height: 1920 });
+    expect(desktopBuf.length).toBeGreaterThan(MIN_PNG_BYTES);
+    await expect(desktopCtx.p.locator('#save-preview-modal')).toBeHidden();
+    await expect(desktopCtx.p.locator('#toast')).toBeVisible();
+    expect(desktopCtx.errs).toEqual([]);
+    await desktopCtx.ctx.close();
+
+    // 6e. Section 1.5: Tree-state "重新制作" & "合上信封" simultaneously clickable in 390x844 safe area
+    const treeErrs = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') treeErrs.push(msg.text());
+    });
+    page.on('pageerror', (err) => treeErrs.push(String(err)));
+
+    await page.goto(cardQuery, { waitUntil: 'networkidle' });
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'envelope');
+    await page.locator('#envelope-card').click();
+    await page.waitForFunction(
+      () => document.body.dataset.state === 'tree' && document.body.dataset.treeReady === 'true',
+      { timeout: 2500 }
+    );
+
+    const btnRemake = page.locator('#btn-tree-remake');
+    const btnEnvelope = page.locator('#btn-tree-envelope');
+    await expect(btnRemake).toBeVisible();
+    await expect(btnRemake).toBeEnabled();
+    await expect(btnRemake).toContainText('重新制作');
+    await expect(btnEnvelope).toBeVisible();
+    await expect(btnEnvelope).toBeEnabled();
+    await expect(btnEnvelope).toContainText('合上信封');
+
+    const remakeBox = await btnRemake.boundingBox();
+    const envelopeBox = await btnEnvelope.boundingBox();
+    expect(remakeBox).not.toBeNull();
+    expect(envelopeBox).not.toBeNull();
+    for (const [label, box] of [
+      ['btn-tree-remake', remakeBox],
+      ['btn-tree-envelope', envelopeBox],
+    ]) {
+      expect(box.height, `${label} height >= 44px`).toBeGreaterThanOrEqual(44);
+      expect(box.x, `${label} left >= 0`).toBeGreaterThanOrEqual(0);
+      expect(box.y, `${label} top >= 0`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${label} right <= 390`).toBeLessThanOrEqual(390.5);
+      expect(box.y + box.height, `${label} bottom <= 844`).toBeLessThanOrEqual(844.5);
+    }
+    expect(
+      rectsOverlap(
+        {
+          left: remakeBox.x,
+          right: remakeBox.x + remakeBox.width,
+          top: remakeBox.y,
+          bottom: remakeBox.y + remakeBox.height,
+        },
+        {
+          left: envelopeBox.x,
+          right: envelopeBox.x + envelopeBox.width,
+          top: envelopeBox.y,
+          bottom: envelopeBox.y + envelopeBox.height,
+        }
+      ),
+      'btn-tree-remake and btn-tree-envelope must not overlap'
+    ).toBe(false);
+
+    // Click "重新制作" DIRECTLY from tree state (no need to close envelope first)
+    await btnRemake.click();
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'compose');
+    const remakeFormState = {
+      name: await page.locator('#input-name').inputValue(),
+      blessing: await page.locator('#input-blessing').inputValue(),
+      palette: await page.locator('body').getAttribute('data-palette'),
+      font: await page.locator('body').getAttribute('data-font'),
+    };
+    expect(remakeFormState).toEqual({
+      name: '小星',
+      blessing: '圣诞快乐，岁岁常安',
+      palette: 'custom-3acedf',
+      font: 'longcang',
+    });
+
+    // Re-generate -> open envelope -> click "合上信封" still returns to envelope state,
+    // and clicking envelope's "重新制作" produces identical compose state semantics
+    await page.locator('#btn-generate').click();
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'envelope');
+    await page.locator('#envelope-card').click();
+    await page.waitForFunction(
+      () => document.body.dataset.state === 'tree' && document.body.dataset.treeReady === 'true',
+      { timeout: 2500 }
+    );
+    await btnEnvelope.click();
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'envelope');
+    await page.locator('#btn-env-edit').click();
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'compose');
+    expect({
+      name: await page.locator('#input-name').inputValue(),
+      blessing: await page.locator('#input-blessing').inputValue(),
+      palette: await page.locator('body').getAttribute('data-palette'),
+      font: await page.locator('body').getAttribute('data-font'),
+    }).toEqual(remakeFormState);
+
+    expect(treeErrs).toEqual([]);
+
+    console.log(
+      `[METRICS-IOS-SAVE] iosShareFile=${shareCalls[0].files[0].type}(${sharedBuf.length}B,1080x1920) ` +
+        `iosPreviewFallback=${previewInfo.naturalWidth}x${previewInfo.naturalHeight}(hint="${previewInfo.hintText}") ` +
+        `iosShareRejectDegrade=${degradeDims.w}x${degradeDims.h} ` +
+        `desktopDownload=${desktopBuf.length}B(1080x1920) ` +
+        `treeButtons(remake=${Math.round(remakeBox.width)}x${Math.round(remakeBox.height)}@${Math.round(remakeBox.x)},` +
+        `env=${Math.round(envelopeBox.width)}x${Math.round(envelopeBox.height)}@${Math.round(envelopeBox.x)},gap=${Math.round(envelopeBox.x - (remakeBox.x + remakeBox.width))}px)`
     );
   });
 });

@@ -91,8 +91,8 @@ const btnEnvShare = document.getElementById('btn-env-share');
 const treeCanvas = document.getElementById('tree-canvas');
 const treeVerticalText = document.getElementById('tree-vertical-text');
 const treeMeta = document.getElementById('tree-meta');
+const btnTreeRemake = document.getElementById('btn-tree-remake');
 const btnTreeEnvelope = document.getElementById('btn-tree-envelope');
-const btnTreeNew = document.getElementById('btn-tree-new');
 const btnSavePng = document.getElementById('btn-save-png');
 const btnShareLink = document.getElementById('btn-share-link');
 
@@ -102,6 +102,11 @@ const shareUrlInput = document.getElementById('share-url-input');
 const btnShareClose = document.getElementById('btn-share-close');
 const btnCopyUrl = document.getElementById('btn-copy-url');
 const btnNativeShare = document.getElementById('btn-native-share');
+
+const savePreviewModal = document.getElementById('save-preview-modal');
+const savePreviewBackdrop = document.getElementById('save-preview-backdrop');
+const savePreviewImg = document.getElementById('save-preview-img');
+const btnSavePreviewClose = document.getElementById('btn-save-preview-close');
 
 const toastEl = document.getElementById('toast');
 const ambientCanvas = document.getElementById('ambient-canvas');
@@ -185,13 +190,13 @@ function updateFontPreviewText() {
   fontPreviewText.textContent = `To ${previewName} · ${previewBlessing}`;
 }
 
-function showToast(message) {
+function showToast(message, durationMs = 2600) {
   toastEl.textContent = message;
   toastEl.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toastEl.hidden = true;
-  }, 2400);
+  }, durationMs);
 }
 
 function clearPendingTransitions() {
@@ -584,6 +589,7 @@ function setViewState(nextState) {
 function enterComposeState({ resetUrl = true, prefillFromCurrent = false } = {}) {
   clearPendingTransitions();
   closeShareModal();
+  closeSavePreviewModal();
 
   if (prefillFromCurrent && currentCard) {
     inputName.value = currentCard.name;
@@ -607,6 +613,7 @@ function enterComposeState({ resetUrl = true, prefillFromCurrent = false } = {})
 function enterEnvelopeState(card, { syncUrl = true } = {}) {
   clearPendingTransitions();
   closeShareModal();
+  closeSavePreviewModal();
 
   currentCard = card;
   currentModel = buildTreeModel(card);
@@ -724,6 +731,93 @@ function closeShareModal() {
   shareModal.hidden = true;
 }
 
+function closeSavePreviewModal() {
+  if (!savePreviewModal) return;
+  savePreviewModal.hidden = true;
+  if (savePreviewImg) {
+    savePreviewImg.removeAttribute('src');
+  }
+}
+
+function openSavePreviewModal(dataUrl) {
+  return new Promise((resolve, reject) => {
+    if (!savePreviewModal || !savePreviewImg) {
+      reject(new Error('Save preview modal missing'));
+      return;
+    }
+    const cleanup = () => {
+      savePreviewImg.removeEventListener('load', onLoad);
+      savePreviewImg.removeEventListener('error', onError);
+    };
+    const onLoad = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('Failed to load preview image'));
+    };
+    savePreviewImg.addEventListener('load', onLoad, { once: true });
+    savePreviewImg.addEventListener('error', onError, { once: true });
+    savePreviewImg.src = dataUrl;
+    savePreviewModal.hidden = false;
+    if (savePreviewImg.complete && savePreviewImg.naturalWidth > 0) {
+      cleanup();
+      resolve();
+    }
+  });
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read PNG blob'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Capability probe (no UA sniffing):
+ * True when primary input is fine hover pointer (mouse/trackpad) with zero touch points.
+ */
+function isDesktopFinePointer() {
+  if (typeof window.matchMedia !== 'function') {
+    return (navigator.maxTouchPoints || 0) === 0;
+  }
+  const hasFineHover =
+    window.matchMedia('(hover: hover)').matches &&
+    window.matchMedia('(pointer: fine)').matches;
+  const hasCoarse = window.matchMedia('(pointer: coarse)').matches;
+  return hasFineHover && !hasCoarse && (navigator.maxTouchPoints || 0) === 0;
+}
+
+function supportsAnchorDownload() {
+  return 'download' in document.createElement('a');
+}
+
+function canSharePngFile(pngFile) {
+  if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(navigator.canShare({ files: [pngFile] }));
+  } catch {
+    return false;
+  }
+}
+
+function triggerDirectDownload(blob, fileName) {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+}
+
 async function handleSavePng() {
   if (!currentModel || !currentCard) return;
   btnSavePng.disabled = true;
@@ -733,16 +827,43 @@ async function handleSavePng() {
 
   try {
     const blob = await exportPosterPngBlob(currentModel);
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const safeFileName = currentCard.name.replace(/[\\/:*?"<>|\s]+/g, '_') || 'xmas';
-    a.href = objectUrl;
-    a.download = `xmas-tree-${safeFileName}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
-    showToast('已保存 1080×1920 圣诞贺卡图');
+    const fileName = `xmas-tree-${safeFileName}.png`;
+    const pngFile = new File([blob], fileName, { type: 'image/png' });
+
+    // Tier 3 (Desktop fast path): fine hover pointer + native <a download> capability
+    if (isDesktopFinePointer() && supportsAnchorDownload()) {
+      triggerDirectDownload(blob, fileName);
+      showToast('已保存 1080×1920 圣诞贺卡图');
+      return;
+    }
+
+    // Tier 1 (Mobile / Touch priority): Web Share Level 2 with PNG file
+    // On iOS Safari, tapping "存储图像" in the system share sheet saves directly into Photos.
+    if (canSharePngFile(pngFile)) {
+      try {
+        await navigator.share({
+          files: [pngFile],
+          title: `给 ${currentCard.name} 的圣诞树贺卡`,
+          text: currentCard.blessing,
+        });
+        showToast('已调用分享，点「存储图像」即可进相册', 3200);
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          showToast('已取消分享，可再次点击保存', 2600);
+          return;
+        }
+        // Non-AbortError (e.g. NotAllowedError or WebView file-share rejection):
+        // degrade cleanly to Tier 2 full-screen preview + long-press save.
+      }
+    }
+
+    // Tier 2 (Fallback for iOS HTTP / WeChat / Douyin / unsupported file share):
+    // Full-screen <img> preview overlay with "长按图片 → 存储到照片" guidance.
+    const dataUrl = await blobToDataUrl(blob);
+    await openSavePreviewModal(dataUrl);
+    showToast('请长按图片保存', 3200);
   } catch {
     showToast('保存图片失败，请重试');
   } finally {
@@ -894,13 +1015,13 @@ function bindEvents() {
     openShareModal();
   });
 
+  btnTreeRemake.addEventListener('click', () => {
+    enterComposeState({ resetUrl: true, prefillFromCurrent: true });
+  });
+
   btnTreeEnvelope.addEventListener('click', () => {
     if (!currentCard) return;
     enterEnvelopeState(currentCard, { syncUrl: false });
-  });
-
-  btnTreeNew.addEventListener('click', () => {
-    enterComposeState({ resetUrl: true, prefillFromCurrent: false });
   });
 
   btnSavePng.addEventListener('click', handleSavePng);
@@ -934,9 +1055,17 @@ function bindEvents() {
   btnShareClose.addEventListener('click', closeShareModal);
   shareModalBackdrop.addEventListener('click', closeShareModal);
 
+  if (btnSavePreviewClose) {
+    btnSavePreviewClose.addEventListener('click', closeSavePreviewModal);
+  }
+  if (savePreviewBackdrop) {
+    savePreviewBackdrop.addEventListener('click', closeSavePreviewModal);
+  }
+
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !shareModal.hidden) {
-      closeShareModal();
+    if (e.key === 'Escape') {
+      if (!shareModal.hidden) closeShareModal();
+      if (savePreviewModal && !savePreviewModal.hidden) closeSavePreviewModal();
     }
   });
 
