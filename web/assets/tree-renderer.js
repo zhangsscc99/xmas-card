@@ -8,7 +8,12 @@
  * - Clean transparent tree canvas for UI layering + full 1080x1920 opaque poster export
  */
 
-import { ensureFontLoaded, getFontById, getFontStack } from './fonts.js';
+import {
+  ensureFontLoaded,
+  getBlessingFontStack,
+  getFontById,
+  isEnglishText,
+} from './fonts.js';
 import { getPaletteById } from './palettes.js';
 import { createCardPrng, randInt, randRange } from './prng.js';
 import {
@@ -22,18 +27,15 @@ import {
 const spriteCache = new Map();
 let measureCtxCache = null;
 
-function createLatinMeasurer(fontId) {
+function createLatinMeasurer(fontId, blessing = '') {
   if (typeof document === 'undefined') return null;
   if (!measureCtxCache) {
     const c = document.createElement('canvas');
     measureCtxCache = c.getContext('2d');
   }
-  const font = getFontById(fontId);
-  const enStack = font.enPartner
-    ? `"${font.enPartner.family}", "${font.family}", ${font.fallback}`
-    : getFontStack(font.id);
-  return (text, fontSize) => {
-    measureCtxCache.font = `400 ${(fontSize * 0.94).toFixed(2)}px ${enStack}`;
+  const enStack = getBlessingFontStack(fontId, blessing);
+  return (text, fontSize, sizeMul = 0.94) => {
+    measureCtxCache.font = `400 ${(fontSize * sizeMul).toFixed(2)}px ${enStack}`;
     return measureCtxCache.measureText(text).width;
   };
 }
@@ -1099,7 +1101,7 @@ export function renderTreeCanvas(canvas, model, progress = 1) {
     card: model.card,
     modelAspect: model.aspect,
     mode: 'live',
-    measureLatinWidth: createLatinMeasurer(model.card.font),
+    measureLatinWidth: createLatinMeasurer(model.card.font, model.card.blessing),
     treeLeftContour,
   });
 
@@ -1121,7 +1123,7 @@ export function renderTreeCanvas(canvas, model, progress = 1) {
 export async function exportPosterPngBlob(model) {
   const { palette, card } = model;
   const cardFont = getFontById(card.font);
-  await ensureFontLoaded(cardFont.id);
+  await ensureFontLoaded(cardFont.id, { includeEnPartner: isEnglishText(card.blessing) });
 
   const W = 1080;
   const H = 1920;
@@ -1151,7 +1153,7 @@ export async function exportPosterPngBlob(model) {
     card,
     modelAspect: model.aspect,
     mode: 'poster',
-    measureLatinWidth: createLatinMeasurer(cardFont.id),
+    measureLatinWidth: createLatinMeasurer(cardFont.id, card.blessing),
     treeLeftContour,
   });
   layout.treePixelAudit = measureTreePixelsInBox(treeOnlyCtx, layout.textBox, W, H, treeLeftContour);

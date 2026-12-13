@@ -3,8 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { FONTS, HANDWRITE_FONTS, getExpectedFontFiles } from '../assets/fonts.js';
-import { DEFAULT_BLESSINGS, PALETTES } from '../assets/palettes.js';
+import {
+  FONTS,
+  HANDWRITE_FONTS,
+  getEnglishHandwritePartner,
+  getExpectedFontFiles,
+} from '../assets/fonts.js';
+import { DEFAULT_BLESSINGS, EN_BLESSINGS, PALETTES, ZH_BLESSINGS } from '../assets/palettes.js';
 import { MAX_BLESSING_LEN, MAX_NAME_LEN } from '../assets/url-state.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -832,18 +837,20 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
       ['noto-serif-sc.woff2', 'long-cang.woff2', 'caveat-latin.woff2'].sort()
     );
 
-    // Verify 16-char blessing limit & short presets (<= 14 chars)
+    // Verify 16-char blessing limit & presets (<= 16 chars)
     expect(MAX_NAME_LEN).toBe(16);
     expect(MAX_BLESSING_LEN).toBe(16);
     await expect(page.locator('#input-blessing')).toHaveAttribute('maxlength', '16');
     await expect(page.locator('#blessing-count')).toHaveText('0/16');
     for (const preset of DEFAULT_BLESSINGS) {
-      expect(Array.from(preset).length, `preset "${preset}" <= 14 chars`).toBeLessThanOrEqual(14);
+      expect(Array.from(preset).length, `preset "${preset}" <= 16 chars`).toBeLessThanOrEqual(
+        MAX_BLESSING_LEN
+      );
     }
     await page.locator('#btn-inspire').click();
     const inspiredVal = await page.locator('#input-blessing').inputValue();
     expect(Array.from(inspiredVal).length).toBeGreaterThan(0);
-    expect(Array.from(inspiredVal).length).toBeLessThanOrEqual(14);
+    expect(Array.from(inspiredVal).length).toBeLessThanOrEqual(MAX_BLESSING_LEN);
 
     // Fill card & enter envelope
     await page.locator('#input-name').fill('小星');

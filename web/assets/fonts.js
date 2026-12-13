@@ -12,6 +12,30 @@
  *   fonts (including the 3 new handwritten pairs) are strictly lazy-loaded on demand.
  */
 
+export const EN_HANDWRITE_PARTNERS = {
+  caveat: {
+    id: 'caveat',
+    name: 'Caveat',
+    family: 'XmasCaveat',
+    file: 'caveat-latin.woff2',
+    unicodeRange: 'U+0020-007E, U+00B7',
+  },
+  kalam: {
+    id: 'kalam',
+    name: 'Kalam',
+    family: 'XmasKalam',
+    file: 'kalam-latin.woff2',
+    unicodeRange: 'U+0020-007E, U+00B7',
+  },
+  sacramento: {
+    id: 'sacramento',
+    name: 'Sacramento',
+    family: 'XmasSacramento',
+    file: 'sacramento-latin.woff2',
+    unicodeRange: 'U+0020-007E, U+00B7',
+  },
+};
+
 export const FONTS = [
   {
     id: 'longcang',
@@ -22,13 +46,8 @@ export const FONTS = [
     zhEnName: 'Long Cang',
     family: 'XmasLongCang',
     file: 'long-cang.woff2',
-    enPartner: {
-      id: 'caveat',
-      name: 'Caveat',
-      family: 'XmasCaveat',
-      file: 'caveat-latin.woff2',
-      unicodeRange: 'U+0020-007E, U+00B7',
-    },
+    enPartner: EN_HANDWRITE_PARTNERS.caveat,
+    blessingEnPartnerId: 'caveat',
     fallback: '"Kaiti SC", "STKaiti", Georgia, serif',
     isDefault: false,
     isHandwrite: true,
@@ -43,13 +62,8 @@ export const FONTS = [
     zhEnName: 'Yozai',
     family: 'XmasYozai',
     file: 'yozai.woff2',
-    enPartner: {
-      id: 'kalam',
-      name: 'Kalam',
-      family: 'XmasKalam',
-      file: 'kalam-latin.woff2',
-      unicodeRange: 'U+0020-007E, U+00B7',
-    },
+    enPartner: EN_HANDWRITE_PARTNERS.kalam,
+    blessingEnPartnerId: 'kalam',
     fallback: '"Kaiti SC", "STKaiti", Georgia, serif',
     isDefault: false,
     isHandwrite: true,
@@ -64,13 +78,8 @@ export const FONTS = [
     zhEnName: 'Ma Shan Zheng',
     family: 'XmasMaShanZheng',
     file: 'ma-shan-zheng.woff2',
-    enPartner: {
-      id: 'sacramento',
-      name: 'Sacramento',
-      family: 'XmasSacramento',
-      file: 'sacramento-latin.woff2',
-      unicodeRange: 'U+0020-007E, U+00B7',
-    },
+    enPartner: EN_HANDWRITE_PARTNERS.sacramento,
+    blessingEnPartnerId: 'sacramento',
     fallback: '"Kaiti SC", "STKaiti", Georgia, serif',
     isDefault: false,
     isHandwrite: true,
@@ -85,6 +94,7 @@ export const FONTS = [
     family: 'XmasLXGWWenKai',
     file: 'lxgw-wenkai.woff2',
     enPartner: null,
+    blessingEnPartnerId: 'caveat',
     fallback: '"Kaiti SC", "STKaiti", Georgia, serif',
     isDefault: false,
     isHandwrite: false,
@@ -99,6 +109,7 @@ export const FONTS = [
     family: 'XmasNotoSerif',
     file: 'noto-serif-sc.woff2',
     enPartner: null,
+    blessingEnPartnerId: 'sacramento',
     fallback: '"Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif',
     isDefault: true,
     isHandwrite: false,
@@ -113,6 +124,7 @@ export const FONTS = [
     family: 'XmasNotoSans',
     file: 'noto-sans-sc.woff2',
     enPartner: null,
+    blessingEnPartnerId: 'caveat',
     fallback: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
     isDefault: false,
     isHandwrite: false,
@@ -127,6 +139,7 @@ export const FONTS = [
     family: 'XmasZCOOLKuaiLe',
     file: 'zcool-kuaile.woff2',
     enPartner: null,
+    blessingEnPartnerId: 'kalam',
     fallback: '"PingFang SC", "Hiragino Maru Gothic ProN", sans-serif',
     isDefault: false,
     isHandwrite: false,
@@ -142,6 +155,7 @@ export const FONTS = [
     family: 'XmasZhiMangXing',
     file: 'zhi-mang-xing.woff2',
     enPartner: null,
+    blessingEnPartnerId: 'sacramento',
     fallback: '"Kaiti SC", "STKaiti", serif',
     isDefault: false,
     isHandwrite: false,
@@ -156,6 +170,7 @@ export const FONTS = [
     family: 'XmasSmileySans',
     file: 'smiley-sans.woff2',
     enPartner: null,
+    blessingEnPartnerId: 'kalam',
     fallback: '"PingFang SC", "Microsoft YaHei", sans-serif',
     isDefault: false,
     isHandwrite: false,
@@ -169,11 +184,22 @@ export const FONT_MAP = Object.fromEntries(FONTS.map((f) => [f.id, f]));
 
 export const DEFAULT_FONT_ID = 'serif';
 
-const loadedPromises = new Map();
+const loadedZhPromises = new Map();
+const loadedEnPromises = new Map();
 const loadedSet = new Set();
+
+export function isEnglishText(text) {
+  const s = String(text || '').trim();
+  return /[A-Za-z]/.test(s) && !/[\u4e00-\u9fff\u3400-\u4dbf]/.test(s);
+}
 
 export function getFontById(id) {
   return FONT_MAP[id] || FONT_MAP[DEFAULT_FONT_ID];
+}
+
+export function getEnglishHandwritePartner(id) {
+  const font = getFontById(id);
+  return font.enPartner || EN_HANDWRITE_PARTNERS[font.blessingEnPartnerId] || EN_HANDWRITE_PARTNERS.caveat;
 }
 
 export function getFontStack(id) {
@@ -182,6 +208,20 @@ export function getFontStack(id) {
     return `"${font.enPartner.family}", "${font.family}", ${font.fallback}`;
   }
   return `"${font.family}", ${font.fallback}`;
+}
+
+export function getEnglishFontStack(id) {
+  const font = getFontById(id);
+  const partner = getEnglishHandwritePartner(font.id);
+  return `"${partner.family}", "${font.family}", ${font.fallback}`;
+}
+
+export function getBlessingFontStack(id, blessingText = '') {
+  const font = getFontById(id);
+  if (font.enPartner || isEnglishText(blessingText)) {
+    return getEnglishFontStack(font.id);
+  }
+  return getFontStack(font.id);
 }
 
 export function getExpectedFontFiles(id) {
@@ -205,62 +245,73 @@ export function isFontLoaded(id) {
   return loadedSet.has(font.id);
 }
 
-/**
- * Lazily fetch and register a local subset WOFF2 font (and its English handwritten partner,
- * if configured) via the CSS Font Loading API.
- * Deduplicates concurrent requests and never preloads unselected fonts.
- */
-export function ensureFontLoaded(id) {
-  const font = getFontById(id);
-  if (loadedPromises.has(font.id)) {
-    return loadedPromises.get(font.id);
+function ensureZhFaceLoaded(font) {
+  if (loadedZhPromises.has(font.id)) {
+    return loadedZhPromises.get(font.id);
   }
-
   const p = (async () => {
     if (typeof FontFace === 'undefined' || !document.fonts) {
-      loadedSet.add(font.id);
       return font;
     }
-
-    const tasks = [];
-
     const zhUrl = new URL(`./fonts/${font.file}`, import.meta.url).href;
     const zhFace = new FontFace(font.family, `url("${zhUrl}") format("woff2")`, {
       style: 'normal',
       weight: '400',
       display: 'swap',
     });
-    tasks.push(
-      zhFace.load().then(async (loaded) => {
-        document.fonts.add(loaded);
-        await document.fonts.load(`400 24px "${font.family}"`, '林晚圣诞快乐');
-      })
-    );
-
-    if (font.enPartner) {
-      const enUrl = new URL(`./fonts/${font.enPartner.file}`, import.meta.url).href;
-      const enFace = new FontFace(font.enPartner.family, `url("${enUrl}") format("woff2")`, {
-        style: 'normal',
-        weight: '400',
-        display: 'swap',
-        unicodeRange: font.enPartner.unicodeRange || 'U+0020-007E, U+00B7',
-      });
-      tasks.push(
-        enFace.load().then(async (loaded) => {
-          document.fonts.add(loaded);
-          await document.fonts.load(`400 24px "${font.enPartner.family}"`, 'ToAlice2026');
-        })
-      );
-    }
-
-    await Promise.all(tasks);
-    loadedSet.add(font.id);
+    const loaded = await zhFace.load();
+    document.fonts.add(loaded);
+    await document.fonts.load(`400 24px "${font.family}"`, '林晚圣诞快乐');
     return font;
   })().catch((err) => {
-    loadedPromises.delete(font.id);
+    loadedZhPromises.delete(font.id);
     throw err;
   });
-
-  loadedPromises.set(font.id, p);
+  loadedZhPromises.set(font.id, p);
   return p;
+}
+
+function ensureEnPartnerFaceLoaded(partner) {
+  if (!partner) return Promise.resolve(null);
+  if (loadedEnPromises.has(partner.id)) {
+    return loadedEnPromises.get(partner.id);
+  }
+  const p = (async () => {
+    if (typeof FontFace === 'undefined' || !document.fonts) {
+      return partner;
+    }
+    const enUrl = new URL(`./fonts/${partner.file}`, import.meta.url).href;
+    const enFace = new FontFace(partner.family, `url("${enUrl}") format("woff2")`, {
+      style: 'normal',
+      weight: '400',
+      display: 'swap',
+      unicodeRange: partner.unicodeRange || 'U+0020-007E, U+00B7',
+    });
+    const loaded = await enFace.load();
+    document.fonts.add(loaded);
+    await document.fonts.load(`400 24px "${partner.family}"`, 'MerryChristmasToAlice2026!');
+    return partner;
+  })().catch((err) => {
+    loadedEnPromises.delete(partner.id);
+    throw err;
+  });
+  loadedEnPromises.set(partner.id, p);
+  return p;
+}
+
+/**
+ * Lazily fetch and register a local subset WOFF2 font (and its English handwritten partner,
+ * when configured on the font or requested for an English blessing) via the CSS Font Loading API.
+ * Deduplicates concurrent requests and never preloads unselected fonts.
+ */
+export function ensureFontLoaded(id, { includeEnPartner = false } = {}) {
+  const font = getFontById(id);
+  const tasks = [ensureZhFaceLoaded(font)];
+  if (font.enPartner || includeEnPartner) {
+    tasks.push(ensureEnPartnerFaceLoaded(getEnglishHandwritePartner(font.id)));
+  }
+  return Promise.all(tasks).then(() => {
+    loadedSet.add(font.id);
+    return font;
+  });
 }

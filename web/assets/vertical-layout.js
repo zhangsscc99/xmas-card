@@ -19,7 +19,15 @@
  *   3. Comparison sample generator & Playwright zero-overlap / contrast assertions
  */
 
-import { getFontById, getFontStack } from './fonts.js';
+import {
+  getBlessingFontStack,
+  getEnglishFontStack,
+  getEnglishHandwritePartner,
+  getFontById,
+  getFontStack,
+  isEnglishText,
+} from './fonts.js';
+import { DEFAULT_BLESSINGS } from './palettes.js';
 
 export const COLUMN_ORDERS = [
   {
@@ -52,11 +60,38 @@ const ROTATED_PUNCT_RE = /^[—…～（）《》〈〉「」『』()~\-–]$/;
 const LATIN_RUN_RE = /^[A-Za-z0-9&'._+]+/;
 
 /**
- * Split a short blessing (<= 16 chars) into either 1 column or 2 balanced columns,
- * preferring natural breaks immediately after punctuation when splitting into 2 columns.
+ * Split a short blessing (<= 16 chars, or longer English up to 34 chars) into either 1 column
+ * or 2 balanced columns:
+ *   - For pure English phrases: never splits mid-word; keeps <= 16-char phrases in 1 flowing
+ *     rotated handwritten line and splits longer phrases strictly at word boundaries.
+ *   - For Chinese / mixed text: prefers natural breaks immediately after punctuation.
  */
 export function splitBlessingColumns(rawBlessing, targetCols = 1) {
-  const clean = (rawBlessing || '').trim() || '圣诞快乐，岁岁常安';
+  const clean = (rawBlessing || '').trim() || DEFAULT_BLESSINGS[0];
+  if (isEnglishText(clean)) {
+    if (targetCols <= 1 || clean.length <= 16) {
+      return [clean];
+    }
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length <= 1) {
+      return [clean];
+    }
+    let bestIdx = 1;
+    let bestDiff = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const leftLen = words.slice(0, i).join(' ').length;
+      const rightLen = words.slice(i).join(' ').length;
+      const diff = Math.abs(leftLen - rightLen);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    const col1 = words.slice(0, bestIdx).join(' ');
+    const col2 = words.slice(bestIdx).join(' ');
+    return col2 ? [col1, col2] : [col1];
+  }
+
   const chars = Array.from(clean);
   if (targetCols <= 1 || chars.length <= 6) {
     return [clean];
@@ -106,6 +141,21 @@ export function tokenizeVerticalText(text, { isRecipient = false } = {}) {
       isLatin: true,
       isPrefix: true,
     });
+  }
+
+  if (!isRecipient && isEnglishText(src)) {
+    const phrase = src.trim();
+    if (phrase) {
+      return [
+        {
+          type: 'rotated-latin',
+          text: phrase,
+          display: phrase,
+          isLatin: true,
+          isEnglishSentence: true,
+        },
+      ];
+    }
   }
 
   let idx = 0;
@@ -190,11 +240,13 @@ function estimateTokenAdvance(token, fontSize, measureLatinWidth) {
     case 'upright-latin':
       return fontSize * 1.04;
     case 'rotated-latin': {
+      const sizeMul = token.isEnglishSentence ? 1.0 : 0.94;
       const measured =
         typeof measureLatinWidth === 'function'
-          ? measureLatinWidth(token.display, fontSize)
+          ? measureLatinWidth(token.display, fontSize, sizeMul)
           : fontSize * (0.58 * token.display.length + 0.12);
-      return Math.max(fontSize * 1.1, measured + fontSize * 0.22);
+      const pad = token.isEnglishSentence ? fontSize * 0.36 : fontSize * 0.22;
+      return Math.max(fontSize * 1.1, measured + pad);
     }
     case 'corner-punct':
       return fontSize * 0.82;
@@ -503,8 +555,12 @@ export function computeCardLayout({
   const { isPoster, scale, stage, treeLayout, treeBox, treeZone, forbiddenZones } = geo;
 
   const safeName = (card?.name || '').trim() || '挚友';
-  const safeBlessing = (card?.blessing || '').trim() || '圣诞快乐，岁岁常安';
+  const safeBlessing = (card?.blessing || '').trim() || DEFAULT_BLESSINGS[0];
   const order = normalizeColumnOrder(card?.order);
+  const blessingIsEnglish = isEnglishText(safeBlessing);
+  const blessingEnPartner = blessingIsEnglish
+    ? getEnglishHandwritePartner(card?.font).family
+    : getFontById(card?.font).enPartner?.family || null;
 
   const contour =
     treeLeftContour && treeLeftContour.length === height
@@ -536,27 +592,39 @@ export function computeCardLayout({
   const nameCharsLen = Array.from(safeName).length;
 
   // Candidate column configurations:
-  //   - <= 10 chars: single poetic column (2-col total couplet with "To <name>")
-  //   - 11-16 chars: compare 1-col vs 2-col balanced couplet against the exact tree pixel contour
-  const candidateColCounts = blessingCharsLen <= 10 ? [1] : [1, 2];
+  //   - English <= 16 chars: single continuous rotated handwritten column (sleek & unbroken)
+  //   - English > 16 chars: compare 1-col vs word-boundary 2-col against the exact tree contour
+  //   - Chinese <= 10 chars: single poetic column (2-col total couplet with "To <name>")
+  //   - Chinese 11-16 chars: compare 1-col vs 2-col balanced couplet against the exact tree contour
+  const candidateColCounts = blessingIsEnglish
+    ? blessingCharsLen <= 16
+      ? [1]
+      : [1, 2]
+    : blessingCharsLen <= 10
+      ? [1]
+      : [1, 2];
 
   const solveCandidate = (targetBlessCols) => {
     const blessingParts = splitBlessingColumns(safeBlessing, targetBlessCols);
     const numBlessCols = blessingParts.length;
     const blessingTokenLists = blessingParts.map((part, idx) => {
       const tks = tokenizeVerticalText(part, { isRecipient: false });
-      if (idx === 0) {
-        tks.unshift({ type: 'rotated-punct', text: '', display: '「', isLatin: false, isDecorQuote: true });
-      }
-      if (idx === blessingParts.length - 1) {
-        tks.push({ type: 'rotated-punct', text: '', display: '」', isLatin: false, isDecorQuote: true });
+      if (!blessingIsEnglish) {
+        if (idx === 0) {
+          tks.unshift({ type: 'rotated-punct', text: '', display: '「', isLatin: false, isDecorQuote: true });
+        }
+        if (idx === blessingParts.length - 1) {
+          tks.push({ type: 'rotated-punct', text: '', display: '」', isLatin: false, isDecorQuote: true });
+        }
       }
       return tks;
     });
 
     // Base generous typography sizes at k = 1.0
     const baseRecFont = (numBlessCols === 1 ? 24.0 : 22.0) * scale;
-    const baseBlessFont = (numBlessCols === 1 ? 19.2 : 17.8) * scale;
+    const baseBlessFont = blessingIsEnglish
+      ? (numBlessCols === 1 ? 22.0 : 19.5) * scale
+      : (numBlessCols === 1 ? 19.2 : 17.8) * scale;
     const baseMainGap = (numBlessCols === 1 ? 12.0 : 10.0) * scale;
     const baseSubGap = 6.5 * scale;
     const baseStepDown = (nameCharsLen >= 11 ? 10 : numBlessCols === 1 ? 24 : 20) * scale;
@@ -571,7 +639,7 @@ export function computeCardLayout({
       const maxBlessH = Math.max(...blessMeasures.map((m) => m.total));
 
       const recColW = recFontSize * 1.22;
-      const blessColW = blessFontSize * 1.20;
+      const blessColW = blessingIsEnglish ? blessFontSize * 1.32 : blessFontSize * 1.20;
       const mainGap = Math.max(5 * scale, baseMainGap * k);
       const subGap = Math.max(3.5 * scale, baseSubGap * k);
       const blessStepDown = baseStepDown * k;
@@ -839,20 +907,42 @@ export function computeCardLayout({
       const tk = col.tokens[i];
       const adv = col.advances[i];
       if (tk.type !== 'space') {
-        glyphCells.push({
-          char: tk.display,
-          tokenType: tk.type,
-          isPrefix: Boolean(tk.isPrefix),
-          isDecorQuote: Boolean(tk.isDecorQuote),
-          role: col.role,
-          colId: col.id,
-          x: col.x,
-          y: cursorY,
-          width: col.width,
-          height: adv,
-          cx: col.cx,
-          cy: cursorY + adv * 0.5,
-        });
+        if (tk.isEnglishSentence) {
+          const segments = Math.max(4, Math.min(8, Math.ceil(adv / Math.max(12, col.fontSize * 1.35))));
+          const segH = adv / segments;
+          for (let s = 0; s < segments; s++) {
+            const sy = cursorY + s * segH;
+            glyphCells.push({
+              char: `${tk.display}[${s + 1}/${segments}]`,
+              tokenType: tk.type,
+              isPrefix: false,
+              isDecorQuote: false,
+              role: col.role,
+              colId: col.id,
+              x: col.x,
+              y: sy,
+              width: col.width,
+              height: segH,
+              cx: col.cx,
+              cy: sy + segH * 0.5,
+            });
+          }
+        } else {
+          glyphCells.push({
+            char: tk.display,
+            tokenType: tk.type,
+            isPrefix: Boolean(tk.isPrefix),
+            isDecorQuote: Boolean(tk.isDecorQuote),
+            role: col.role,
+            colId: col.id,
+            x: col.x,
+            y: cursorY,
+            width: col.width,
+            height: adv,
+            cx: col.cx,
+            cy: cursorY + adv * 0.5,
+          });
+        }
       }
       cursorY += adv;
     }
@@ -896,6 +986,8 @@ export function computeCardLayout({
     recipientFontSize: recFontSize,
     blessingFontSize: blessFontSize,
     blessingColumnCount: numBlessCols,
+    blessingIsEnglish,
+    blessingEnPartner,
   };
 }
 
@@ -905,9 +997,8 @@ export function computeCardLayout({
 export function drawVerticalTextOnCanvas(ctx, layout, card, palette) {
   const font = getFontById(card.font);
   const stack = getFontStack(font.id);
-  const enStack = font.enPartner
-    ? `"${font.enPartner.family}", "${font.family}", ${font.fallback}`
-    : stack;
+  const blessingIsEnglish = isEnglishText(card?.blessing);
+  const enStack = font.enPartner || blessingIsEnglish ? getEnglishFontStack(font.id) : stack;
 
   const mainColor = palette.textMain || '#ffffff';
   const blessColor = palette.textBlessing || '#fff9fc';
@@ -979,7 +1070,8 @@ export function drawVerticalTextOnCanvas(ctx, layout, card, palette) {
           ctx.save();
           ctx.translate(col.cx, cy);
           ctx.rotate(Math.PI / 2);
-          ctx.font = `400 ${(fontSize * 0.94).toFixed(2)}px ${enStack}`;
+          const sizeMul = tk.isEnglishSentence ? 1.0 : 0.94;
+          ctx.font = `400 ${(fontSize * sizeMul).toFixed(2)}px ${enStack}`;
           ctx.fillText(tk.display, 0, 0);
           ctx.restore();
         } else if (tk.type === 'corner-punct') {
@@ -1019,10 +1111,14 @@ export function renderVerticalTextToDom(containerEl, layout, card) {
   if (!containerEl) return;
   const font = getFontById(card.font);
   const stack = getFontStack(font.id);
+  const blessingIsEnglish = isEnglishText(card?.blessing);
+  const blessStack = getBlessingFontStack(font.id, card?.blessing);
+  const enStack = font.enPartner || blessingIsEnglish ? getEnglishFontStack(font.id) : stack;
 
   containerEl.innerHTML = '';
   containerEl.dataset.order = layout.order;
   containerEl.dataset.blessingCols = String(layout.blessingColumnCount);
+  containerEl.dataset.blessingLang = blessingIsEnglish ? 'en' : 'zh';
 
   containerEl.style.left = `${layout.textBox.left.toFixed(2)}px`;
   containerEl.style.top = `${layout.textBox.top.toFixed(2)}px`;
@@ -1059,8 +1155,13 @@ export function renderVerticalTextToDom(containerEl, layout, card) {
       } else if (tk.type === 'rotated-latin') {
         const inner = document.createElement('span');
         inner.className = 'v-rotated-inner';
+        if (tk.isEnglishSentence) {
+          inner.classList.add('v-rotated-en-sentence');
+          inner.style.fontFamily = enStack;
+        }
         inner.textContent = tk.display;
-        inner.style.fontSize = `${(col.fontSize * 0.94).toFixed(2)}px`;
+        const sizeMul = tk.isEnglishSentence ? 1.0 : 0.94;
+        inner.style.fontSize = `${(col.fontSize * sizeMul).toFixed(2)}px`;
         cell.appendChild(inner);
       } else if (tk.type === 'corner-punct') {
         const inner = document.createElement('span');
@@ -1119,7 +1220,7 @@ export function renderVerticalTextToDom(containerEl, layout, card) {
     blessWrap.style.top = `${(bTop - originY).toFixed(2)}px`;
     blessWrap.style.width = `${(bRight - bLeft).toFixed(2)}px`;
     blessWrap.style.height = `${(bBottom - bTop).toFixed(2)}px`;
-    blessWrap.style.fontFamily = stack;
+    blessWrap.style.fontFamily = blessStack;
 
     for (const col of blessingCols) {
       const colEl = document.createElement('p');
@@ -1130,7 +1231,7 @@ export function renderVerticalTextToDom(containerEl, layout, card) {
       colEl.style.width = `${col.width.toFixed(2)}px`;
       colEl.style.height = `${col.height.toFixed(2)}px`;
       colEl.style.fontSize = `${col.fontSize.toFixed(2)}px`;
-      colEl.style.fontFamily = stack;
+      colEl.style.fontFamily = blessStack;
       buildColTokens(colEl, col);
       blessWrap.appendChild(colEl);
     }
