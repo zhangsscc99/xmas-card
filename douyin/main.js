@@ -1,8 +1,9 @@
 /// <reference path="./.dy/dy.d.ts" />
 // 随机圣诞树贺卡：抖音小站双场景 Canvas 2D 入口
-//   - Feed（scenes/feed.js）展示信封封面，详情页（scenes/detail.js）负责点选预设 → 信封开封 → 发光圣诞树
+//   - Feed（scenes/feed.js）展示蝴蝶结丝带信封封面，详情页（scenes/detail.js）负责预设/定制色/手写字体/竖排树
 //   - 生命周期只注册一个 dy.onLifecycleChange(fn) 入口
 //   - 首屏同步初始化取得 dy.deferFeedReady() 回调，首帧绘制且输入就绪后调用
+//   - 随包 TTF 字体（界面字体 + 3 款中文手写 + 2 款英文手写搭档）在 Ready 后经 dy.loadFont / FontFace 加载
 //   - 坐标统一走模板 pointer-coordinates.js；安全区按 dy.getSafeArea() / dy.onSafeAreaChange() 动态重排
 //   - 支持 dev-only URL 参数 ?scene=detail / #detail 直达详情页，不带参数时与容器行为一致
 
@@ -15,6 +16,7 @@ import {
   exportProgressSnapshot,
   restoreProgressSnapshot,
 } from './card-data.js';
+import { loadAllBundledFonts, getUiFontStack } from './fonts.js';
 import { resolveSceneForLifecycle } from './url-entry.js';
 
 const ready = dy.deferFeedReady();
@@ -201,7 +203,12 @@ function markReady() {
   setTimeout(function () {
     void cloud.start();
     prefetchDetailIfFeed();
-    loadFont().catch(function (err) { console.warn('[font] 中文字体加载失败', err); });
+    loadAllBundledFonts(function () {
+      font = getUiFontStack();
+      scheduleFrame();
+    }).catch(function (err) {
+      console.warn('[font] 随包字体加载失败', err);
+    });
   }, 0);
 }
 
@@ -300,20 +307,6 @@ function frame(now) {
   render();
   markReady();
   if (animating && frameId === null) frameId = requestAnimationFrame(frame);
-}
-
-async function loadFont() {
-  const path = 'fonts/NotoSansSC-Subset.ttf';
-  let family = dy.loadFont?.(path);
-  if (!family && typeof FontFace === 'function' && document.fonts) {
-    const face = await new FontFace('GameFont', 'url(' + path + ')').load();
-    document.fonts.add(face);
-    family = face.family;
-  }
-  if (family) {
-    font = JSON.stringify(family) + ', "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
-    scheduleFrame();
-  }
 }
 
 // ---------------- 启动：单一生命周期入口 ----------------

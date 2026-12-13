@@ -1,19 +1,28 @@
 // 详情页场景（独立文件，由分包入口 detailEntry 按需加载）：
 // 完整闭环：
-//   ① 选收件人名字（6 预设点选）→ ② 选配色（6 预设点选）→ ③ 选祝福语（6 预设点选）
-//   → ④ 封存生成：圣诞树藏进信封 → 点信封打开动画 → 发光圣诞树 + 祝福语 → 修改预设 / 再生成一棵
-// 禁止自由文本输入与自绘键盘；无业务弹窗/Toast/底栏；全部按钮 >= 88×88 且严格在 app.box 安全区内。
+//   ① 名字（6 预设）→ ② 配色（6 预设 + 画布内联「定制颜色」H/S/L 滑条与 HEX 显示，无弹层）
+//   → ③ 祝福（6 预设，上限 16 字）→ ④ 字体与竖排列序（3 款手写中英搭档 + 右→左默认/左→右切换）
+//   → 封存进蝴蝶结丝带信封 → 点信封解丝带开封动画 → 原比例居中大树 + 左侧竖排手写文案
+//   → 修改预设 / 切换列序 / 再生成一棵
+// 禁止自由文本输入与自绘键盘；无业务弹窗/Toast/二级面板/底栏；全部按钮 >= 88×88 且严格在 app.box 安全区内。
 
 import {
   NAMES,
   PALETTES,
   GREETINGS,
+  HANDWRITE_FONTS,
   cardState,
+  getCustomHex,
   getSelection,
   getCurrentTreeSpec,
   selectName,
   selectPalette,
+  setCustomColorHsl,
+  toggleCustomColorOpen,
   selectGreeting,
+  selectFont,
+  setColumnOrder,
+  toggleColumnOrder,
   setActiveTab,
   generateCard,
   startOpenEnvelope,
@@ -21,12 +30,19 @@ import {
   resetToSelect,
   regenerateCard,
 } from '../card-data.js';
+import { hslToRgb, rgbToHex, hexToRgb, contrastRatio } from '../palettes.js';
+import { getHandwriteFontStack } from '../fonts.js';
+import {
+  COLUMN_ORDERS,
+  computeTreeSceneLayout,
+  drawTextReadabilityScrim,
+  drawVerticalTextOnCanvas,
+} from '../vertical-layout.js';
 import {
   roundRect,
   inside,
   drawPillButton,
   drawMultilineText,
-  splitGreetingLines,
   drawStar4,
 } from '../ui-kit.js';
 import { drawNightSky, drawEnvelope, drawChristmasTree } from '../tree-renderer.js';
@@ -34,7 +50,7 @@ import { drawNightSky, drawEnvelope, drawChristmasTree } from '../tree-renderer.
 const DEFAULT_CONFIG = {
   detailTitle: '定制你的圣诞树贺卡',
   envelopeTitle: '圣诞树已藏进信封',
-  envelopePrompt: '点一下信封，拆开你的发光圣诞树',
+  envelopePrompt: '点一下信封，解开丝带拆出圣诞树',
   maxSparkles: 40,
 };
 
@@ -54,41 +70,63 @@ export async function prepareScene() {
   }
 }
 
-// 纯函数布局计算：确保所有状态与标签页下的按钮均 >= 88×88、互不重叠且严格在 box 内
-export function computeDetailLayout(box, phase, activeTab) {
+function pickReadableOnFill(fillHex) {
+  const rgb = hexToRgb(fillHex) || [255, 255, 255];
+  const darkRgb = [12, 11, 20];
+  const whiteRgb = [255, 255, 255];
+  return contrastRatio(rgb, darkRgb) >= contrastRatio(rgb, whiteRgb) ? '#0c0b14' : '#ffffff';
+}
+
+function sliderTrackRect(rowRect) {
+  const padL = 104;
+  const padR = 92;
+  return {
+    x: rowRect.x + padL,
+    y: rowRect.y + rowRect.h * 0.5 - 12,
+    w: Math.max(120, rowRect.w - padL - padR),
+    h: 24,
+  };
+}
+
+// 纯函数布局计算：确保所有状态与标签页下的按钮/滑条均 >= 88×88、互不重叠且严格在 box 内
+export function computeDetailLayout(box, phase, activeTab, opts) {
+  const options = opts || {};
+  const customColorOpen = Boolean(options.customColorOpen);
   const bw = box.right - box.left;
   const bh = box.bottom - box.top;
   const cx = (box.left + box.right) / 2;
   const hitRects = [];
 
   if (phase === 'select') {
-    const titleY = box.top + 28;
+    const titleY = box.top + 22;
     const summaryRect = {
       x: box.left,
-      y: box.top + 60,
+      y: box.top + 48,
       w: bw,
-      h: 54,
+      h: 44,
     };
 
-    const tabY = summaryRect.y + summaryRect.h + 16;
+    // 4 个步骤标签页（① 名字 / ② 配色 / ③ 祝福 / ④ 字体），单宽在 TIGHT_BOX(488) 下 116px >= 88
+    const tabY = summaryRect.y + summaryRect.h + 10;
     const tabH = 88;
-    const tabGap = 10;
-    const tabW = (bw - tabGap * 2) / 3;
+    const tabGap = 8;
+    const tabW = (bw - tabGap * 3) / 4;
     const tabs = [
-      { id: 'tab-0', label: '① 名字', x: box.left, y: tabY, w: tabW, h: tabH },
-      { id: 'tab-1', label: '② 配色', x: box.left + tabW + tabGap, y: tabY, w: tabW, h: tabH },
-      { id: 'tab-2', label: '③ 祝福', x: box.left + (tabW + tabGap) * 2, y: tabY, w: tabW, h: tabH },
+      { id: 'tab-0', label: '1 名字', x: box.left, y: tabY, w: tabW, h: tabH },
+      { id: 'tab-1', label: '2 配色', x: box.left + (tabW + tabGap), y: tabY, w: tabW, h: tabH },
+      { id: 'tab-2', label: '3 祝福', x: box.left + (tabW + tabGap) * 2, y: tabY, w: tabW, h: tabH },
+      { id: 'tab-3', label: '4 字体', x: box.left + (tabW + tabGap) * 3, y: tabY, w: tabW, h: tabH },
     ];
     for (let i = 0; i < tabs.length; i++) {
       hitRects.push({ id: tabs[i].id, rect: tabs[i] });
     }
 
-    const ctaH = 92;
+    const ctaH = 88;
     const ctaY = box.bottom - ctaH;
     let generateBtn;
     let nextBtn = null;
-    if (activeTab < 2) {
-      const ctaGap = 14;
+    if (activeTab < 3) {
+      const ctaGap = 12;
       const halfW = (bw - ctaGap) / 2;
       generateBtn = { id: 'btn-generate', x: box.left, y: ctaY, w: halfW, h: ctaH };
       nextBtn = { id: 'btn-next', x: box.left + halfW + ctaGap, y: ctaY, w: halfW, h: ctaH };
@@ -99,39 +137,177 @@ export function computeDetailLayout(box, phase, activeTab) {
       hitRects.push({ id: generateBtn.id, rect: generateBtn });
     }
 
-    // 2 列 × 3 行（6 个大卡片）：安全区充裕时适度放大卡片并靠上收紧视觉节奏
-    const gridTop = tabY + tabH + 28;
-    const gridBottom = ctaY - 24;
-    const availH = Math.max(288, gridBottom - gridTop);
-    const colGap = 14;
-    const rowGap = 16;
-    const cardW = (bw - colGap) / 2;
-    const cardH = Math.min(168, Math.max(88, Math.floor((availH - rowGap * 2) / 3)));
-    const usedH = cardH * 3 + rowGap * 2;
-    const extraH = Math.max(0, availH - usedH);
-    const startY = gridTop + Math.floor(extraH * 0.28);
+    const contentTop = tabY + tabH + 12;
+    const contentBottom = ctaY - 12;
+    const availH = Math.max(280, contentBottom - contentTop);
 
-    const options = [];
-    for (let i = 0; i < 6; i++) {
-      const col = i % 2;
-      const row = Math.floor(i / 2);
-      const rect = {
-        id: 'opt-' + i,
-        index: i,
-        x: box.left + col * (cardW + colGap),
-        y: startY + row * (cardH + rowGap),
-        w: cardW,
-        h: cardH,
-      };
-      options.push(rect);
-      hitRects.push({ id: rect.id, rect });
+    const cardOptions = [];
+    let customColorBtn = null;
+    let sliders = null;
+    let fontOptions = null;
+    let orderOptions = null;
+    let orderLabelY = null;
+    let hintY = null;
+
+    if (activeTab === 1) {
+      // ② 配色：6 预设 + 下方「定制颜色」（未展开为 2×3 大卡 + 定制条；展开为 3×2 预设条 + 内联 H/S/L 三滑条）
+      if (!customColorOpen) {
+        const colGap = 12;
+        const rowGap = 12;
+        const customGap = 12;
+        const customH = 88;
+        const cardW = (bw - colGap) / 2;
+        const cardH = Math.min(138, Math.max(88, Math.floor((availH - customH - customGap - rowGap * 2) / 3)));
+        const usedH = cardH * 3 + rowGap * 2 + customGap + customH;
+        const extraH = Math.max(0, availH - usedH);
+        const startY = contentTop + Math.floor(extraH * 0.20);
+
+        for (let i = 0; i < 6; i++) {
+          const col = i % 2;
+          const row = Math.floor(i / 2);
+          const rect = {
+            id: 'opt-' + i,
+            index: i,
+            x: box.left + col * (cardW + colGap),
+            y: startY + row * (cardH + rowGap),
+            w: cardW,
+            h: cardH,
+          };
+          cardOptions.push(rect);
+          hitRects.push({ id: rect.id, rect });
+        }
+
+        customColorBtn = {
+          id: 'btn-custom-color',
+          x: box.left,
+          y: startY + cardH * 3 + rowGap * 2 + customGap,
+          w: bw,
+          h: customH,
+        };
+        hitRects.push({ id: customColorBtn.id, rect: customColorBtn });
+
+        if (extraH >= 48) {
+          hintY = Math.min(ctaY - 22, customColorBtn.y + customColorBtn.h + Math.floor((ctaY - (customColorBtn.y + customColorBtn.h)) * 0.5));
+        }
+      } else {
+        // 画布内联展开调色板（严禁弹层/遮罩）：上方 3×2 预设卡 + 定制头条 + H/S/L 3 根 >= 88px 滑条
+        const colGap = 10;
+        const rowGap = 8;
+        const sliderH = 88;
+        const sliderGap = 6;
+        const customH = 88;
+        const sectionGap = 8;
+        const presetH = Math.min(100, Math.max(88, Math.floor((availH - customH - sliderH * 3 - sliderGap * 2 - sectionGap * 2 - rowGap) / 2)));
+        const presetW = (bw - colGap * 2) / 3;
+        const totalUsed = presetH * 2 + rowGap + sectionGap + customH + sectionGap + sliderH * 3 + sliderGap * 2;
+        const extraH = Math.max(0, availH - totalUsed);
+        const startY = contentTop + Math.floor(extraH * 0.25);
+
+        for (let i = 0; i < 6; i++) {
+          const col = i % 3;
+          const row = Math.floor(i / 3);
+          const rect = {
+            id: 'opt-' + i,
+            index: i,
+            x: box.left + col * (presetW + colGap),
+            y: startY + row * (presetH + rowGap),
+            w: presetW,
+            h: presetH,
+          };
+          cardOptions.push(rect);
+          hitRects.push({ id: rect.id, rect });
+        }
+
+        const customY = startY + presetH * 2 + rowGap + sectionGap;
+        customColorBtn = {
+          id: 'btn-custom-color',
+          x: box.left,
+          y: customY,
+          w: bw,
+          h: customH,
+        };
+        hitRects.push({ id: customColorBtn.id, rect: customColorBtn });
+
+        const s0Y = customY + customH + sectionGap;
+        sliders = [
+          { id: 'slider-h', channel: 'h', label: '色相 H', x: box.left, y: s0Y, w: bw, h: sliderH },
+          { id: 'slider-s', channel: 's', label: '饱和度 S', x: box.left, y: s0Y + (sliderH + sliderGap), w: bw, h: sliderH },
+          { id: 'slider-l', channel: 'l', label: '亮度 L', x: box.left, y: s0Y + (sliderH + sliderGap) * 2, w: bw, h: sliderH },
+        ];
+        for (let i = 0; i < sliders.length; i++) {
+          sliders[i].track = sliderTrackRect(sliders[i]);
+          hitRects.push({ id: sliders[i].id, rect: sliders[i] });
+        }
+      }
+    } else if (activeTab === 3) {
+      // ④ 字体与竖排列序：3 款手写中英搭档大卡 + 2 枚列序切换按钮（右→左 默认 / 左→右）
+      const fontGap = 12;
+      const orderBtnH = 88;
+      const orderLabelBand = 38;
+      const fontH = Math.min(132, Math.max(88, Math.floor((availH - orderBtnH - orderLabelBand - fontGap * 2 - 14) / 3)));
+      const usedH = fontH * 3 + fontGap * 2 + orderLabelBand + orderBtnH;
+      const extraH = Math.max(0, availH - usedH);
+      const startY = contentTop + Math.floor(extraH * 0.22);
+
+      fontOptions = [];
+      for (let i = 0; i < HANDWRITE_FONTS.length; i++) {
+        const rect = {
+          id: 'font-' + i,
+          index: i,
+          x: box.left,
+          y: startY + i * (fontH + fontGap),
+          w: bw,
+          h: fontH,
+        };
+        fontOptions.push(rect);
+        hitRects.push({ id: rect.id, rect });
+      }
+
+      const afterFontsY = startY + fontH * 3 + fontGap * 2;
+      orderLabelY = afterFontsY + 24;
+      const orderY = afterFontsY + orderLabelBand + 6;
+      const orderGap = 14;
+      const orderW = (bw - orderGap) / 2;
+      orderOptions = [
+        { id: 'order-rtl', order: 'rtl', label: COLUMN_ORDERS[0].label, x: box.left, y: orderY, w: orderW, h: orderBtnH },
+        { id: 'order-ltr', order: 'ltr', label: COLUMN_ORDERS[1].label, x: box.left + orderW + orderGap, y: orderY, w: orderW, h: orderBtnH },
+      ];
+      hitRects.push({ id: orderOptions[0].id, rect: orderOptions[0] });
+      hitRects.push({ id: orderOptions[1].id, rect: orderOptions[1] });
+    } else {
+      // ① 名字 / ③ 祝福：2 列 × 3 行（6 个大卡片）
+      const colGap = 14;
+      const rowGap = 14;
+      const cardW = (bw - colGap) / 2;
+      const cardH = Math.min(162, Math.max(88, Math.floor((availH - rowGap * 2) / 3)));
+      const usedH = cardH * 3 + rowGap * 2;
+      const extraH = Math.max(0, availH - usedH);
+      const startY = contentTop + Math.floor(extraH * 0.24);
+
+      for (let i = 0; i < 6; i++) {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const rect = {
+          id: 'opt-' + i,
+          index: i,
+          x: box.left + col * (cardW + colGap),
+          y: startY + row * (cardH + rowGap),
+          w: cardW,
+          h: cardH,
+        };
+        cardOptions.push(rect);
+        hitRects.push({ id: rect.id, rect });
+      }
+
+      if (extraH >= 48) {
+        hintY = Math.min(ctaY - 22, startY + usedH + Math.floor((ctaY - (startY + usedH)) * 0.5));
+      }
     }
-
-    const hintY = Math.min(ctaY - 26, startY + usedH + Math.max(30, Math.floor(extraH * 0.38)));
 
     return {
       phase,
       activeTab,
+      customColorOpen,
       box,
       cx,
       bw,
@@ -139,7 +315,12 @@ export function computeDetailLayout(box, phase, activeTab) {
       titleY,
       summaryRect,
       tabs,
-      options,
+      options: cardOptions,
+      customColorBtn,
+      sliders,
+      fontOptions,
+      orderLabelY,
+      orderOptions,
       hintY,
       generateBtn,
       nextBtn,
@@ -191,35 +372,16 @@ export function computeDetailLayout(box, phase, activeTab) {
     };
   }
 
-  // phase === 'tree'
-  const toY = box.top + 26;
-  const metaY = box.top + 66;
-  const btnH = 88;
-  const btnY = box.bottom - btnH;
-  const btnGap = 14;
-  const btnW = (bw - btnGap) / 2;
-  const editBtn = { id: 'btn-edit', x: box.left, y: btnY, w: btnW, h: btnH };
-  const regenBtn = { id: 'btn-regen', x: box.left + btnW + btnGap, y: btnY, w: btnW, h: btnH };
-
-  const blessingH = 92;
-  const blessingRect = {
-    x: box.left,
-    y: btnY - blessingH - 14,
-    w: bw,
-    h: blessingH,
-  };
-
-  const treeTop = metaY + 22;
-  const treeBottom = blessingRect.y - 10;
-  const treeBounds = {
-    x: box.left,
-    y: treeTop,
-    w: bw,
-    h: Math.max(220, treeBottom - treeTop),
-  };
-
-  hitRects.push({ id: editBtn.id, rect: editBtn });
-  hitRects.push({ id: regenBtn.id, rect: regenBtn });
+  // phase === 'tree'：原比例居中大树 + 树左侧安全区内竖排手写文案 + 底部 3 颗操作按钮
+  const sel = getSelection();
+  const treeScene = computeTreeSceneLayout({
+    W: options.W || 720,
+    H: options.H || 1560,
+    box,
+    name: options.name !== undefined ? options.name : sel.name.label,
+    blessing: options.blessing !== undefined ? options.blessing : sel.greeting.full,
+    order: options.order !== undefined ? options.order : sel.columnOrder,
+  });
 
   return {
     phase,
@@ -227,13 +389,13 @@ export function computeDetailLayout(box, phase, activeTab) {
     cx,
     bw,
     bh,
-    toY,
-    metaY,
-    treeBounds,
-    blessingRect,
-    editBtn,
-    regenBtn,
-    hitRects,
+    metaY: treeScene.metaY,
+    treeScene,
+    treeBounds: treeScene.treeTouchRect,
+    editBtn: treeScene.editBtn,
+    orderBtn: treeScene.orderBtn,
+    regenBtn: treeScene.regenBtn,
+    hitRects: treeScene.hitRects,
   };
 }
 
@@ -241,6 +403,7 @@ export function createScene() {
   let app = null;
   let time = 0;
   let dragId = null;
+  let dragSliderChannel = null;
   let pressedId = null;
   let sparkles = [];
 
@@ -261,19 +424,116 @@ export function createScene() {
 
   function currentLayout() {
     if (!app || !app.box) return null;
-    return computeDetailLayout(app.box, cardState.phase, cardState.activeTab);
+    const sel = getSelection();
+    return computeDetailLayout(app.box, cardState.phase, cardState.activeTab, {
+      customColorOpen: cardState.customColorOpen,
+      W: app.W,
+      H: app.H,
+      name: sel.name.label,
+      blessing: sel.greeting.full,
+      order: sel.columnOrder,
+    });
+  }
+
+  function applySliderPoint(slider, px) {
+    const t = Math.max(0, Math.min(1, (px - slider.track.x) / slider.track.w));
+    if (slider.channel === 'h') {
+      setCustomColorHsl(Math.round(t * 360) % 360, cardState.customS, cardState.customL);
+    } else if (slider.channel === 's') {
+      setCustomColorHsl(cardState.customH, Math.round(t * 100), cardState.customL);
+    } else {
+      setCustomColorHsl(cardState.customH, cardState.customS, Math.round(t * 100));
+    }
+  }
+
+  function drawInlineSlider(ctx, font, slider, pal) {
+    const track = slider.track;
+    const isActive = dragSliderChannel === slider.channel;
+    ctx.save();
+    ctx.fillStyle = isActive ? 'rgba(' + pal.auraRgb + ', 0.22)' : 'rgba(255, 255, 255, 0.07)';
+    roundRect(ctx, slider.x, slider.y, slider.w, slider.h, 18);
+    ctx.fill();
+    ctx.strokeStyle = isActive ? pal.primary : 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = isActive ? 2.4 : 1.4;
+    roundRect(ctx, slider.x, slider.y, slider.w, slider.h, 18);
+    ctx.stroke();
+
+    // 左侧标签
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
+    ctx.font = '600 22px ' + font;
+    ctx.fillText(slider.label, slider.x + 14, slider.y + slider.h / 2, 86);
+
+    // 滑条色带（纯分段矩形，无 CanvasGradient，兼容 Krypton/Skity）
+    const segs = slider.channel === 'h' ? 36 : 24;
+    const segW = track.w / segs;
+    for (let i = 0; i < segs; i++) {
+      const frac = i / (segs - 1);
+      let rgb;
+      if (slider.channel === 'h') {
+        rgb = hslToRgb(frac * 360, 92, 56);
+      } else if (slider.channel === 's') {
+        rgb = hslToRgb(cardState.customH, frac * 100, Math.max(38, Math.min(68, cardState.customL)));
+      } else {
+        rgb = hslToRgb(cardState.customH, Math.max(20, cardState.customS), frac * 100);
+      }
+      ctx.fillStyle = rgbToHex(rgb[0], rgb[1], rgb[2]);
+      ctx.fillRect(track.x + i * segW, track.y, Math.ceil(segW) + 0.5, track.h);
+    }
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 1.6;
+    roundRect(ctx, track.x, track.y, track.w, track.h, 10);
+    ctx.stroke();
+
+    // 滑块圆柄
+    let ratio = 0;
+    let valText = '';
+    if (slider.channel === 'h') {
+      ratio = (cardState.customH % 360) / 360;
+      valText = cardState.customH + '°';
+    } else if (slider.channel === 's') {
+      ratio = cardState.customS / 100;
+      valText = cardState.customS + '%';
+    } else {
+      ratio = cardState.customL / 100;
+      valText = cardState.customL + '%';
+    }
+    const thumbX = track.x + ratio * track.w;
+    const thumbY = track.y + track.h / 2;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.beginPath();
+    ctx.arc(thumbX, thumbY + 2, 19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = getCustomHex();
+    ctx.beginPath();
+    ctx.arc(thumbX, thumbY, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    // 右侧数值
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.font = '600 22px ' + font;
+    ctx.fillText(valText, slider.x + slider.w - 14, slider.y + slider.h / 2, 60);
+    ctx.restore();
   }
 
   return {
     mount(hostApp) {
       app = hostApp;
       dragId = null;
+      dragSliderChannel = null;
       pressedId = null;
       sparkles.length = 0;
     },
 
     unmount() {
       dragId = null;
+      dragSliderChannel = null;
       pressedId = null;
       sparkles.length = 0;
       app = null;
@@ -281,11 +541,13 @@ export function createScene() {
 
     onLayout() {
       dragId = null;
+      dragSliderChannel = null;
       pressedId = null;
     },
 
     cancelPress() {
       dragId = null;
+      dragSliderChannel = null;
       pressedId = null;
     },
 
@@ -297,11 +559,14 @@ export function createScene() {
         if (prevPhase === 'envelope' && cardState.phase === 'tree') {
           const ly = currentLayout();
           const sel = getSelection();
-          if (ly && ly.treeBounds) {
-            const tx = ly.treeBounds.x + ly.treeBounds.w / 2;
-            const ty = ly.treeBounds.y + ly.treeBounds.h * 0.45;
+          if (ly && ly.treeScene) {
+            const tl = ly.treeScene.treeLayout;
             for (let i = 0; i < 16; i++) {
-              spawnSparkle(tx + (Math.random() - 0.5) * 180, ty + (Math.random() - 0.5) * 200, sel.palette);
+              spawnSparkle(
+                tl.cx + (Math.random() - 0.5) * tl.maxW * 1.1,
+                tl.apexY + tl.treeH * (0.2 + Math.random() * 0.6),
+                sel.palette
+              );
             }
           }
           app?.vibrate();
@@ -324,6 +589,7 @@ export function createScene() {
 
       if (type === 'pointerdown') {
         pressedId = null;
+        dragSliderChannel = null;
 
         if (cardState.phase === 'select') {
           for (let i = 0; i < ly.tabs.length; i++) {
@@ -335,6 +601,55 @@ export function createScene() {
               return;
             }
           }
+
+          if (cardState.activeTab === 1 && ly.customColorBtn && inside(p, ly.customColorBtn)) {
+            pressedId = ly.customColorBtn.id;
+            toggleCustomColorOpen();
+            app.store.syncSelection();
+            app.vibrate();
+            app.invalidate();
+            return;
+          }
+
+          if (cardState.activeTab === 1 && ly.sliders) {
+            for (let i = 0; i < ly.sliders.length; i++) {
+              if (inside(p, ly.sliders[i])) {
+                dragId = e.pointerId;
+                dragSliderChannel = ly.sliders[i].channel;
+                applySliderPoint(ly.sliders[i], p.x);
+                app.store.syncSelection();
+                app.invalidate();
+                return;
+              }
+            }
+          }
+
+          if (cardState.activeTab === 3 && ly.fontOptions) {
+            for (let i = 0; i < ly.fontOptions.length; i++) {
+              if (inside(p, ly.fontOptions[i])) {
+                pressedId = ly.fontOptions[i].id;
+                selectFont(i);
+                app.store.syncSelection();
+                app.vibrate();
+                app.invalidate();
+                return;
+              }
+            }
+          }
+
+          if (cardState.activeTab === 3 && ly.orderOptions) {
+            for (let i = 0; i < ly.orderOptions.length; i++) {
+              if (inside(p, ly.orderOptions[i])) {
+                pressedId = ly.orderOptions[i].id;
+                setColumnOrder(ly.orderOptions[i].order);
+                app.store.syncSelection();
+                app.vibrate();
+                app.invalidate();
+                return;
+              }
+            }
+          }
+
           for (let i = 0; i < ly.options.length; i++) {
             if (inside(p, ly.options[i])) {
               pressedId = ly.options[i].id;
@@ -347,6 +662,7 @@ export function createScene() {
               return;
             }
           }
+
           if (ly.nextBtn && inside(p, ly.nextBtn)) {
             pressedId = ly.nextBtn.id;
             setActiveTab(cardState.activeTab + 1);
@@ -354,6 +670,7 @@ export function createScene() {
             app.invalidate();
             return;
           }
+
           if (inside(p, ly.generateBtn)) {
             pressedId = ly.generateBtn.id;
             generateCard();
@@ -392,6 +709,14 @@ export function createScene() {
           app.invalidate();
           return;
         }
+        if (inside(p, ly.orderBtn)) {
+          pressedId = ly.orderBtn.id;
+          toggleColumnOrder();
+          app.store.syncSelection();
+          app.vibrate();
+          app.invalidate();
+          return;
+        }
         if (inside(p, ly.regenBtn)) {
           pressedId = ly.regenBtn.id;
           regenerateCard();
@@ -411,6 +736,16 @@ export function createScene() {
       }
 
       if (type === 'pointermove') {
+        if (cardState.phase === 'select' && dragSliderChannel && dragId === e.pointerId && ly.sliders) {
+          for (let i = 0; i < ly.sliders.length; i++) {
+            if (ly.sliders[i].channel === dragSliderChannel) {
+              applySliderPoint(ly.sliders[i], p.x);
+              app.invalidate();
+              break;
+            }
+          }
+          return;
+        }
         if (cardState.phase === 'tree' && dragId === e.pointerId && inside(p, ly.treeBounds)) {
           spawnSparkle(p.x, p.y, getSelection().palette);
           app.invalidate();
@@ -419,7 +754,13 @@ export function createScene() {
       }
 
       if (type === 'pointerup' || type === 'pointercancel') {
-        if (e.pointerId === dragId) dragId = null;
+        if (e.pointerId === dragId) {
+          if (dragSliderChannel) {
+            app.store.syncSelection();
+          }
+          dragId = null;
+          dragSliderChannel = null;
+        }
         if (pressedId !== null) {
           pressedId = null;
           app.invalidate();
@@ -433,7 +774,7 @@ export function createScene() {
       const spec = getCurrentTreeSpec();
       const ly = currentLayout();
       const focalY = ly
-        ? (cardState.phase === 'tree' ? ly.treeBounds.y + ly.treeBounds.h * 0.45 : app.H * 0.42)
+        ? (cardState.phase === 'tree' ? ly.treeScene.treeLayout.apexY + ly.treeScene.treeLayout.treeH * 0.45 : app.H * 0.42)
         : app.H * 0.44;
 
       drawNightSky(
@@ -458,7 +799,7 @@ export function createScene() {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#ffffff';
-        ctx.font = '600 40px ' + font;
+        ctx.font = '600 36px ' + font;
         ctx.fillText(sceneConfig.detailTitle, ly.cx, ly.titleY, ly.bw);
         ctx.restore();
 
@@ -466,175 +807,329 @@ export function createScene() {
         const sr = ly.summaryRect;
         ctx.save();
         ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-        roundRect(ctx, sr.x, sr.y, sr.w, sr.h, 18);
+        roundRect(ctx, sr.x, sr.y, sr.w, sr.h, 16);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(' + pal.auraRgb + ', 0.45)';
+        ctx.strokeStyle = 'rgba(' + pal.auraRgb + ', 0.48)';
         ctx.lineWidth = 1.6;
-        roundRect(ctx, sr.x, sr.y, sr.w, sr.h, 18);
+        roundRect(ctx, sr.x, sr.y, sr.w, sr.h, 16);
         ctx.stroke();
 
         ctx.fillStyle = pal.primary;
         ctx.beginPath();
-        ctx.arc(sr.x + 24, sr.y + sr.h / 2, 8, 0, Math.PI * 2);
+        ctx.arc(sr.x + 22, sr.y + sr.h / 2, 7.5, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-        ctx.font = '25px ' + font;
-        const summary = 'To: ' + sel.name.label + ' · ' + pal.label + ' · ' + sel.greeting.compact;
-        ctx.fillText(summary, sr.x + sr.w / 2 + 10, sr.y + sr.h / 2, sr.w - 48);
+        ctx.font = '22px ' + font;
+        const orderTag = sel.columnOrder === 'ltr' ? '左→右' : '右→左';
+        const summary = 'To:' + sel.name.label + ' · ' + pal.label + ' · ' + sel.font.name + ' · ' + orderTag;
+        ctx.fillText(summary, sr.x + sr.w / 2 + 10, sr.y + sr.h / 2, sr.w - 44);
         ctx.restore();
 
-        // 3 个步骤标签页（① 名字 / ② 配色 / ③ 祝福）
+        // 4 个步骤标签页
         for (let i = 0; i < ly.tabs.length; i++) {
           const tab = ly.tabs[i];
           const active = i === cardState.activeTab;
           drawPillButton(ctx, font, tab, tab.label, {
-            radius: 22,
+            radius: 20,
             pressed: pressedId === tab.id,
             fill: active ? 'rgba(' + pal.auraRgb + ', 0.28)' : 'rgba(255, 255, 255, 0.07)',
             stroke: active ? pal.primary : 'rgba(255, 255, 255, 0.16)',
-            lineWidth: active ? 3 : 1.5,
-            textColor: active ? '#ffffff' : 'rgba(255, 255, 255, 0.72)',
-            fontSize: 30,
+            lineWidth: active ? 2.8 : 1.4,
+            textColor: active ? '#ffffff' : 'rgba(255, 255, 255, 0.74)',
+            fontSize: 25,
             bold: active,
           });
         }
 
-        // 2×3 预设卡片网格
-        for (let i = 0; i < ly.options.length; i++) {
-          const rect = ly.options[i];
-          const isSelected =
-            (cardState.activeTab === 0 && i === cardState.nameIndex) ||
-            (cardState.activeTab === 1 && i === cardState.paletteIndex) ||
-            (cardState.activeTab === 2 && i === cardState.greetingIndex);
-          const pad = pressedId === rect.id ? 3 : 0;
-          const rx = rect.x + pad;
-          const ry = rect.y + pad;
-          const rw = rect.w - pad * 2;
-          const rh = rect.h - pad * 2;
+        // 标签页主体内容
+        if (cardState.activeTab === 3 && ly.fontOptions) {
+          // ④ 字体与竖排列序
+          for (let i = 0; i < ly.fontOptions.length; i++) {
+            const rect = ly.fontOptions[i];
+            const item = HANDWRITE_FONTS[i];
+            const isSelected = i === cardState.fontIndex;
+            const pad = pressedId === rect.id ? 3 : 0;
+            const rx = rect.x + pad;
+            const ry = rect.y + pad;
+            const rw = rect.w - pad * 2;
+            const rh = rect.h - pad * 2;
 
-          ctx.save();
-          if (isSelected) {
-            ctx.fillStyle = 'rgba(' + pal.auraRgb + ', 0.18)';
-            roundRect(ctx, rx - 3, ry - 3, rw + 6, rh + 6, 23);
+            ctx.save();
+            ctx.fillStyle = isSelected ? 'rgba(' + pal.auraRgb + ', 0.26)' : 'rgba(255, 255, 255, 0.08)';
+            roundRect(ctx, rx, ry, rw, rh, 20);
             ctx.fill();
-          }
-          ctx.fillStyle = isSelected ? 'rgba(' + pal.auraRgb + ', 0.26)' : 'rgba(255, 255, 255, 0.08)';
-          roundRect(ctx, rx, ry, rw, rh, 20);
-          ctx.fill();
-          ctx.strokeStyle = isSelected ? pal.primary : 'rgba(255, 255, 255, 0.18)';
-          ctx.lineWidth = isSelected ? 3.2 : 1.6;
-          roundRect(ctx, rx, ry, rw, rh, 20);
-          ctx.stroke();
+            ctx.strokeStyle = isSelected ? pal.primary : 'rgba(255, 255, 255, 0.18)';
+            ctx.lineWidth = isSelected ? 3 : 1.5;
+            roundRect(ctx, rx, ry, rw, rh, 20);
+            ctx.stroke();
 
-          if (cardState.activeTab === 0) {
-            const item = NAMES[i];
-            ctx.textAlign = 'center';
+            const hwStack = getHandwriteFontStack(item.id);
+            ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             ctx.fillStyle = '#ffffff';
-            ctx.font = '600 36px ' + font;
-            ctx.fillText(item.label, rx + rw / 2, ry + rh * 0.40, rw - 24);
+            ctx.font = '32px ' + hwStack;
+            ctx.fillText(item.name, rx + 22, ry + rh * 0.34, rw * 0.50);
+
             ctx.fillStyle = isSelected ? pal.secondary : 'rgba(255, 255, 255, 0.62)';
-            ctx.font = '24px ' + font;
-            ctx.fillText(item.sub, rx + rw / 2, ry + rh * 0.72, rw - 24);
-          } else if (cardState.activeTab === 1) {
-            const item = PALETTES[i];
-            const dotX = rx + 36;
-            const dotY = ry + rh * 0.44;
-            ctx.fillStyle = 'rgba(' + item.auraRgb + ', 0.35)';
-            ctx.beginPath();
-            ctx.arc(dotX, dotY, 20, 0, Math.PI * 2);
+            ctx.font = '20px ' + font;
+            ctx.fillText(item.tag + ' · ' + item.enName, rx + 22, ry + rh * 0.72, rw - 44);
+
+            ctx.textAlign = 'right';
+            ctx.fillStyle = pal.textMain || '#ffffff';
+            ctx.font = '28px ' + hwStack;
+            ctx.fillText('To ' + sel.name.label + '  圣诞快乐', rx + rw - 24, ry + rh * 0.34, rw * 0.48);
+
+            if (isSelected) {
+              drawStar4(ctx, rx + rw - 18, ry + 18, 7, pal.accent, 0.95);
+            }
+            ctx.restore();
+          }
+
+          if (ly.orderLabelY) {
+            ctx.save();
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
+            ctx.font = '22px ' + font;
+            ctx.fillText('左侧竖排列序（To 名字与祝福语排布方向）', ly.cx, ly.orderLabelY, ly.bw);
+            ctx.restore();
+          }
+
+          if (ly.orderOptions) {
+            for (let i = 0; i < ly.orderOptions.length; i++) {
+              const btn = ly.orderOptions[i];
+              const active = sel.columnOrder === btn.order;
+              drawPillButton(ctx, font, btn, btn.label, {
+                radius: 20,
+                pressed: pressedId === btn.id,
+                fill: active ? 'rgba(' + pal.auraRgb + ', 0.28)' : 'rgba(255, 255, 255, 0.08)',
+                stroke: active ? pal.primary : 'rgba(255, 255, 255, 0.20)',
+                lineWidth: active ? 2.8 : 1.5,
+                textColor: active ? '#ffffff' : 'rgba(255, 255, 255, 0.78)',
+                fontSize: 26,
+                bold: active,
+              });
+            }
+          }
+        } else {
+          // ① 名字 / ② 配色 / ③ 祝福 卡片网格
+          for (let i = 0; i < ly.options.length; i++) {
+            const rect = ly.options[i];
+            const isSelected =
+              (cardState.activeTab === 0 && i === cardState.nameIndex) ||
+              (cardState.activeTab === 1 && !cardState.useCustomColor && i === cardState.paletteIndex) ||
+              (cardState.activeTab === 2 && i === cardState.greetingIndex);
+            const pad = pressedId === rect.id ? 3 : 0;
+            const rx = rect.x + pad;
+            const ry = rect.y + pad;
+            const rw = rect.w - pad * 2;
+            const rh = rect.h - pad * 2;
+
+            ctx.save();
+            if (isSelected) {
+              ctx.fillStyle = 'rgba(' + pal.auraRgb + ', 0.18)';
+              roundRect(ctx, rx - 3, ry - 3, rw + 6, rh + 6, 22);
+              ctx.fill();
+            }
+            ctx.fillStyle = isSelected ? 'rgba(' + pal.auraRgb + ', 0.26)' : 'rgba(255, 255, 255, 0.08)';
+            roundRect(ctx, rx, ry, rw, rh, 18);
             ctx.fill();
-            ctx.fillStyle = item.primary;
-            ctx.beginPath();
-            ctx.arc(dotX, dotY, 13, 0, Math.PI * 2);
+            ctx.strokeStyle = isSelected ? pal.primary : 'rgba(255, 255, 255, 0.18)';
+            ctx.lineWidth = isSelected ? 3.0 : 1.5;
+            roundRect(ctx, rx, ry, rw, rh, 18);
+            ctx.stroke();
+
+            if (cardState.activeTab === 0) {
+              const item = NAMES[i];
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillStyle = '#ffffff';
+              ctx.font = '600 34px ' + font;
+              ctx.fillText(item.label, rx + rw / 2, ry + rh * 0.40, rw - 24);
+              ctx.fillStyle = isSelected ? pal.secondary : 'rgba(255, 255, 255, 0.62)';
+              ctx.font = '23px ' + font;
+              ctx.fillText(item.sub, rx + rw / 2, ry + rh * 0.72, rw - 24);
+            } else if (cardState.activeTab === 1) {
+              const item = PALETTES[i];
+              if (ly.customColorOpen) {
+                // 紧凑 3×2 预设卡（内联调色板展开时）
+                ctx.fillStyle = item.primary;
+                ctx.beginPath();
+                ctx.arc(rx + rw / 2, ry + rh * 0.34, 13, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = '#ffffff';
+                ctx.font = '600 22px ' + font;
+                ctx.fillText(item.label, rx + rw / 2, ry + rh * 0.74, rw - 16);
+              } else {
+                const dotX = rx + 34;
+                const dotY = ry + rh * 0.44;
+                ctx.fillStyle = 'rgba(' + item.auraRgb + ', 0.35)';
+                ctx.beginPath();
+                ctx.arc(dotX, dotY, 19, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = item.primary;
+                ctx.beginPath();
+                ctx.arc(dotX, dotY, 12, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = '#ffffff';
+                ctx.font = '600 28px ' + font;
+                ctx.fillText(item.label, rx + 64, ry + rh * 0.38, rw - 76);
+                ctx.fillStyle = isSelected ? item.secondary : 'rgba(255, 255, 255, 0.64)';
+                ctx.font = '21px ' + font;
+                ctx.fillText(item.tag, rx + 64, ry + rh * 0.68, rw - 76);
+
+                ctx.fillStyle = item.primary;
+                roundRect(ctx, rx + 18, ry + rh - 12, rw - 36, 4.5, 2);
+                ctx.fill();
+              }
+            } else {
+              const item = GREETINGS[i];
+              const lines = item.short.split('\n');
+              drawMultilineText(
+                ctx,
+                font,
+                lines,
+                rx + rw / 2,
+                ry + rh / 2,
+                34,
+                26,
+                isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.88)',
+                rw - 20
+              );
+            }
+
+            if (isSelected) {
+              drawStar4(ctx, rx + rw - 16, ry + 16, 7, pal.accent, 0.95);
+            }
+            ctx.restore();
+          }
+
+          // ② 配色：位于 6 预设下方的「定制颜色」内联展开条 + H/S/L 滑条
+          if (cardState.activeTab === 1 && ly.customColorBtn) {
+            const cb = ly.customColorBtn;
+            const customHex = getCustomHex().toUpperCase();
+            const activeCustom = cardState.useCustomColor;
+            ctx.save();
+            ctx.fillStyle = activeCustom ? 'rgba(' + pal.auraRgb + ', 0.28)' : 'rgba(255, 255, 255, 0.09)';
+            roundRect(ctx, cb.x, cb.y, cb.w, cb.h, 20);
             ctx.fill();
-            ctx.fillStyle = item.secondary;
+            ctx.strokeStyle = activeCustom ? pal.primary : 'rgba(255, 255, 255, 0.24)';
+            ctx.lineWidth = activeCustom ? 3 : 1.6;
+            roundRect(ctx, cb.x, cb.y, cb.w, cb.h, 20);
+            ctx.stroke();
+
+            // 实时主色色块
+            const swX = cb.x + 38;
+            const swY = cb.y + cb.h / 2;
+            ctx.fillStyle = customHex;
             ctx.beginPath();
-            ctx.arc(dotX + 5, dotY - 4, 4.5, 0, Math.PI * 2);
+            ctx.arc(swX, swY, 18, 0, Math.PI * 2);
             ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
 
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             ctx.fillStyle = '#ffffff';
-            ctx.font = '600 30px ' + font;
-            ctx.fillText(item.label, rx + 68, ry + rh * 0.38, rw - 82);
-            ctx.fillStyle = isSelected ? item.secondary : 'rgba(255, 255, 255, 0.64)';
-            ctx.font = '22px ' + font;
-            ctx.fillText(item.tag, rx + 68, ry + rh * 0.68, rw - 82);
+            ctx.font = '600 28px ' + font;
+            ctx.fillText('定制颜色  ' + customHex, cb.x + 70, cb.y + cb.h * 0.36, cb.w - 170);
 
-            // 底部微型霓虹色带条
-            ctx.fillStyle = item.primary;
-            roundRect(ctx, rx + 20, ry + rh - 14, rw - 40, 5, 3);
-            ctx.fill();
-          } else {
-            const item = GREETINGS[i];
-            const lines = item.short.split('\n');
-            drawMultilineText(
-              ctx,
-              font,
-              lines,
-              rx + rw / 2,
-              ry + rh / 2,
-              36,
-              28,
-              isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.88)',
-              rw - 24
+            ctx.fillStyle = pal.secondary;
+            ctx.font = '20px ' + font;
+            ctx.fillText(
+              ly.customColorOpen ? '拖动下方色相/饱和度/亮度实时派生 · 对比度>=4.5:1' : '点此展开画布内联调色板（自动派生深夜与高光）',
+              cb.x + 70,
+              cb.y + cb.h * 0.72,
+              cb.w - 165
             );
-          }
 
-          if (isSelected) {
-            drawStar4(ctx, rx + rw - 20, ry + 20, 8, pal.accent, 0.95);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '600 24px ' + font;
+            ctx.fillText(ly.customColorOpen ? '收起' : '展开', cb.x + cb.w - 38, cb.y + cb.h / 2);
+            // 绘制简洁矢量展开/收起箭头（避免字体缺失三角符）
+            const chevX = cb.x + cb.w - 22;
+            const chevY = cb.y + cb.h / 2;
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2.6;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            if (ly.customColorOpen) {
+              ctx.moveTo(chevX - 7, chevY + 4);
+              ctx.lineTo(chevX, chevY - 4);
+              ctx.lineTo(chevX + 7, chevY + 4);
+            } else {
+              ctx.moveTo(chevX - 7, chevY - 4);
+              ctx.lineTo(chevX, chevY + 4);
+              ctx.lineTo(chevX + 7, chevY - 4);
+            }
+            ctx.stroke();
+            ctx.restore();
+
+            if (ly.customColorOpen && ly.sliders) {
+              for (let i = 0; i < ly.sliders.length; i++) {
+                drawInlineSlider(ctx, font, ly.sliders[i], pal);
+              }
+            }
           }
-          ctx.restore();
         }
 
-        // 卡片与底栏间的确定性提示小字
-        if (ly.hintY && ly.hintY < ly.generateBtn.y - 16) {
+        if (ly.hintY && ly.hintY < ly.generateBtn.y - 12) {
           ctx.save();
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
-          ctx.font = '24px ' + font;
-          ctx.fillText('相同组合生成同一棵树 · 专属编号 ' + sel.code, ly.cx, ly.hintY, ly.bw);
+          ctx.font = '22px ' + font;
+          ctx.fillText('相同参数生成同一棵树 · 专属编号 ' + sel.code, ly.cx, ly.hintY, ly.bw);
           ctx.restore();
         }
 
-        // 底部行动按钮
+        // 底部行动按钮（使用通过 WCAG 对比度保障的 uiAccent 底色并自动择取高对比文字色）
+        const ctaFill = pal.uiAccent || pal.primary;
+        const ctaText = pickReadableOnFill(ctaFill);
         if (ly.nextBtn) {
+          const nextLabels = ['下一步：选配色', '下一步：选祝福', '下一步：选字体'];
           drawPillButton(ctx, font, ly.generateBtn, '封存进信封', {
-            radius: 26,
+            radius: 24,
             pressed: pressedId === ly.generateBtn.id,
             fill: 'rgba(255, 255, 255, 0.12)',
-            stroke: pal.primary,
-            lineWidth: 2.5,
+            stroke: ctaFill,
+            lineWidth: 2.4,
             textColor: '#ffffff',
-            fontSize: 32,
+            fontSize: 28,
             bold: true,
           });
-          drawPillButton(ctx, font, ly.nextBtn, cardState.activeTab === 0 ? '下一步：选配色' : '下一步：选祝福', {
-            radius: 26,
+          drawPillButton(ctx, font, ly.nextBtn, nextLabels[cardState.activeTab] || '下一步', {
+            radius: 24,
             pressed: pressedId === ly.nextBtn.id,
             glowColor: 'rgba(' + pal.auraRgb + ', 0.25)',
-            fill: pal.primary,
+            fill: ctaFill,
             stroke: pal.accent,
             lineWidth: 2,
-            textColor: '#0c0b14',
-            fontSize: 30,
+            textColor: ctaText,
+            fontSize: 28,
             bold: true,
           });
         } else {
           drawPillButton(ctx, font, ly.generateBtn, '封存进信封 · 生成圣诞树', {
-            radius: 28,
+            radius: 26,
             pressed: pressedId === ly.generateBtn.id,
             glowColor: 'rgba(' + pal.auraRgb + ', 0.30)',
-            fill: pal.primary,
+            fill: ctaFill,
             stroke: pal.accent,
             lineWidth: 2.4,
-            textColor: '#0c0b14',
-            fontSize: 34,
+            textColor: ctaText,
+            fontSize: 32,
             bold: true,
           });
         }
@@ -646,40 +1141,39 @@ export function createScene() {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#ffffff';
-        ctx.font = '600 42px ' + font;
+        ctx.font = '600 40px ' + font;
         ctx.fillText(sceneConfig.envelopeTitle, ly.cx, ly.titleY, ly.bw);
         ctx.fillStyle = pal.secondary;
-        ctx.font = '28px ' + font;
+        ctx.font = '26px ' + font;
         ctx.fillText('To: ' + sel.name.label + ' · ' + pal.label + ' · ' + sel.code, ly.cx, ly.subY, ly.bw);
         ctx.restore();
 
-        // 开封后半段逐渐显现圣诞树本体
-        if (cardState.opening && cardState.openProgress > 0.38) {
-          const reveal = (cardState.openProgress - 0.38) / 0.62;
-          const previewBounds = {
-            x: ly.box.left,
-            y: ly.box.top + 96,
-            w: ly.bw,
-            h: Math.max(260, ly.backBtn.y - (ly.box.top + 116)),
-          };
-          drawChristmasTree(ctx, font, previewBounds, spec, time, {
-            reveal,
-            showWishTags: false,
+        // 开封后半段逐渐显现原比例大树本体
+        if (cardState.opening && cardState.openProgress > 0.36) {
+          const reveal = (cardState.openProgress - 0.36) / 0.64;
+          const previewScene = computeTreeSceneLayout({
+            W: app.W,
+            H: app.H,
+            box: ly.box,
+            name: sel.name.label,
+            blessing: sel.greeting.full,
+            order: sel.columnOrder,
           });
+          drawChristmasTree(ctx, font, previewScene.treeLayout, spec, time, { reveal });
         }
 
         drawEnvelope(ctx, font, ly.envelope, sel, time, {
           pressed: pressedId === ly.envelope.id,
           openProgress: cardState.openProgress,
           caption: 'To: ' + sel.name.label,
-          subCaption: cardState.opening ? '正在拆开信封…' : '点这里拆开信封',
+          subCaption: cardState.opening ? '丝带解开中…' : '点这里解开丝带拆信封',
         });
 
         ctx.save();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = 'rgba(255, 255, 255, 0.84)';
-        ctx.font = '28px ' + font;
+        ctx.font = '26px ' + font;
         ctx.fillText(
           cardState.opening ? '星光正在绽放…' : sceneConfig.envelopePrompt,
           ly.cx,
@@ -690,76 +1184,79 @@ export function createScene() {
 
         if (!cardState.opening) {
           drawPillButton(ctx, font, ly.backBtn, '返回修改预设', {
-            radius: 26,
+            radius: 24,
             pressed: pressedId === ly.backBtn.id,
             fill: 'rgba(255, 255, 255, 0.10)',
             stroke: 'rgba(255, 255, 255, 0.28)',
             lineWidth: 2,
             textColor: '#ffffff',
-            fontSize: 30,
+            fontSize: 28,
           });
         }
         return;
       }
 
-      // phase === 'tree'
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '600 40px ' + font;
-      ctx.fillText('To: ' + sel.name.label, ly.cx, ly.toY, ly.bw);
-      ctx.fillStyle = pal.secondary;
-      ctx.font = '24px ' + font;
-      ctx.fillText(pal.label + ' · 专属编号 ' + sel.code, ly.cx, ly.metaY, ly.bw);
-      ctx.restore();
+      // phase === 'tree'：原比例居中大树（≥92% 画布宽）+ 左侧安全区内竖排手写文案 + 底部操作按钮
+      const ts = ly.treeScene;
 
-      // 程序化发光圣诞树
-      drawChristmasTree(ctx, font, ly.treeBounds, spec, time, {
-        reveal: 1,
-        showWishTags: true,
-      });
+      // 1. 原比例居中发光圣诞树
+      drawChristmasTree(ctx, font, ts.treeLayout, spec, time, { reveal: 1 });
 
-      // 点按/轻划树区撒出的许愿星屑
+      // 2. 点按/轻划树区撒出的许愿星屑
       for (let i = 0; i < sparkles.length; i++) {
         const sp = sparkles[i];
         const alpha = Math.max(0, 1 - sp.t / sp.dur);
         drawStar4(ctx, sp.x, sp.y, sp.size * (0.6 + 0.4 * alpha), sp.color, alpha);
       }
 
-      // 祝福语毛玻璃卡条（直接绘制在画布中，非弹窗）
-      const br = ly.blessingRect;
+      // 3. 树左侧叠加文字区的 7 层羽化深夜可读性蒙版 + 竖排手写 To 名字与祝福语
+      drawTextReadabilityScrim(ctx, ts, pal);
+      drawVerticalTextOnCanvas(ctx, ts, sel.font.id, pal);
+
+      // 4. 顶部柔和元信息小字（严格在 box 内，不遮挡树顶星）
       ctx.save();
-      ctx.fillStyle = 'rgba(12, 12, 24, 0.62)';
-      roundRect(ctx, br.x, br.y, br.w, br.h, 22);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(' + pal.auraRgb + ', 0.55)';
-      ctx.lineWidth = 2;
-      roundRect(ctx, br.x, br.y, br.w, br.h, 22);
-      ctx.stroke();
-      const lines = splitGreetingLines('「' + sel.greeting.full + '」', 15);
-      drawMultilineText(ctx, font, lines, br.x + br.w / 2, br.y + br.h / 2, 34, 27, '#ffffff', br.w - 32);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.font = '22px ' + font;
+      ctx.fillText(
+        pal.label + ' · ' + sel.font.name + ' · ' + sel.code,
+        ly.cx,
+        ly.metaY,
+        ly.bw
+      );
       ctx.restore();
 
-      // 底部操作按钮：修改预设 / 再生成一棵
+      // 5. 底部三枚安全区按钮：修改预设 / 切换列序 / 再生成一棵
       drawPillButton(ctx, font, ly.editBtn, '修改预设', {
-        radius: 26,
+        radius: 24,
         pressed: pressedId === ly.editBtn.id,
         fill: 'rgba(255, 255, 255, 0.12)',
         stroke: 'rgba(255, 255, 255, 0.30)',
         lineWidth: 2,
         textColor: '#ffffff',
-        fontSize: 32,
+        fontSize: 26,
       });
+      drawPillButton(ctx, font, ly.orderBtn, sel.columnOrder === 'ltr' ? '列序:左→右' : '列序:右→左', {
+        radius: 24,
+        pressed: pressedId === ly.orderBtn.id,
+        fill: 'rgba(255, 255, 255, 0.12)',
+        stroke: pal.primary,
+        lineWidth: 2,
+        textColor: '#ffffff',
+        fontSize: 25,
+      });
+      const treeCtaFill = pal.uiAccent || pal.primary;
+      const treeCtaText = pickReadableOnFill(treeCtaFill);
       drawPillButton(ctx, font, ly.regenBtn, '再生成一棵', {
-        radius: 26,
+        radius: 24,
         pressed: pressedId === ly.regenBtn.id,
         glowColor: 'rgba(' + pal.auraRgb + ', 0.28)',
-        fill: pal.primary,
+        fill: treeCtaFill,
         stroke: pal.accent,
         lineWidth: 2.2,
-        textColor: '#0c0b14',
-        fontSize: 32,
+        textColor: treeCtaText,
+        fontSize: 26,
         bold: true,
       });
     },
