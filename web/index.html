@@ -352,18 +352,18 @@
 
       <div class="tree-overlay">
         <div class="top-nav">
+          <button type="button" id="btn-tree-remake" class="ghost-btn">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M12.5 5L7.5 10L12.5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>重新制作</span>
+          </button>
           <button type="button" id="btn-tree-envelope" class="ghost-btn">
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <rect x="3" y="5" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.6"/>
               <path d="M3.5 6L10 10.8L16.5 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
             </svg>
             <span>合上信封</span>
-          </button>
-          <button type="button" id="btn-tree-new" class="ghost-btn">
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path d="M10 4.5V15.5M4.5 10H15.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-            </svg>
-            <span>我也做一棵</span>
           </button>
         </div>
 
@@ -408,6 +408,22 @@
         <button type="button" id="btn-copy-url" class="action-btn action-primary">复制链接</button>
         <button type="button" id="btn-native-share" class="action-btn action-secondary" hidden>系统分享</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Full-screen save preview overlay (fallback when Web Share files is unavailable) -->
+  <div id="save-preview-modal" class="share-modal save-preview-modal" role="dialog" aria-modal="true" aria-labelledby="save-preview-title" hidden>
+    <div class="share-modal-backdrop" id="save-preview-backdrop"></div>
+    <div class="share-sheet save-preview-sheet">
+      <div class="share-sheet-header">
+        <h3 id="save-preview-title" class="share-sheet-title">保存圣诞贺卡图</h3>
+        <button type="button" id="btn-save-preview-close" class="icon-close-btn" aria-label="关闭保存预览">✕</button>
+      </div>
+      <div class="save-preview-stage">
+        <img id="save-preview-img" class="save-preview-img" alt="1080×1920 圣诞树贺卡图" />
+      </div>
+      <p id="save-preview-hint" class="save-preview-hint">长按图片 → 存储到照片</p>
+      <p class="save-preview-subhint">点击遮罩或右上角即可关闭</p>
     </div>
   </div>
 
