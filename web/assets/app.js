@@ -7,6 +7,13 @@
 
 import { AmbientSky } from './ambient-fx.js';
 import {
+  DEFAULT_FONT_ID,
+  FONTS,
+  ensureFontLoaded,
+  getFontById,
+  getFontStack,
+} from './fonts.js';
+import {
   DEFAULT_BLESSINGS,
   DEFAULT_PALETTE_ID,
   PALETTES,
@@ -38,6 +45,9 @@ const blessingCount = document.getElementById('blessing-count');
 const nameError = document.getElementById('name-error');
 const paletteGrid = document.getElementById('palette-grid');
 const paletteCaption = document.getElementById('palette-caption');
+const fontGrid = document.getElementById('font-grid');
+const fontCaption = document.getElementById('font-caption');
+const fontPreviewText = document.getElementById('font-preview-text');
 const btnInspire = document.getElementById('btn-inspire');
 
 const envelopeCard = document.getElementById('envelope-card');
@@ -67,12 +77,15 @@ const ambientCanvas = document.getElementById('ambient-canvas');
 // App State
 const sky = new AmbientSky(ambientCanvas);
 let selectedPaletteChoice = DEFAULT_PALETTE_ID;
+let selectedFontChoice = DEFAULT_FONT_ID;
 let currentCard = null;
 let currentModel = null;
 let inspireIdx = 0;
 let openingTimers = [];
 let revealRafId = 0;
 let toastTimer = 0;
+let fontApplySeq = 0;
+let activeFontPromise = Promise.resolve();
 
 function applyThemeCss(paletteId) {
   const p = getPaletteById(paletteId);
@@ -87,6 +100,39 @@ function applyThemeCss(paletteId) {
   root.setProperty('--seal-rim', p.sealRim);
   body.dataset.palette = p.id;
   sky.setPalette(p.id);
+}
+
+function applyCardFont(fontId) {
+  const font = getFontById(fontId);
+  const seq = ++fontApplySeq;
+  body.dataset.font = font.id;
+  body.dataset.fontReady = 'false';
+
+  const loadPromise = ensureFontLoaded(font.id)
+    .then(() => {
+      if (seq === fontApplySeq) {
+        document.documentElement.style.setProperty('--font-card', getFontStack(font.id));
+        body.dataset.fontReady = 'true';
+      }
+      return font;
+    })
+    .catch(() => {
+      if (seq === fontApplySeq) {
+        document.documentElement.style.setProperty('--font-card', getFontStack(font.id));
+        body.dataset.fontReady = 'error';
+      }
+      return font;
+    });
+
+  activeFontPromise = loadPromise;
+  return loadPromise;
+}
+
+function updateFontPreviewText() {
+  if (!fontPreviewText) return;
+  const previewName = inputName.value.trim() || '林晚';
+  const previewBlessing = inputBlessing.value.trim() || '圣诞快乐，岁岁常安';
+  fontPreviewText.textContent = `To ${previewName} · ${previewBlessing}`;
 }
 
 function showToast(message) {
@@ -123,6 +169,7 @@ function saveDraftSafe() {
         name: inputName.value,
         blessing: inputBlessing.value,
         paletteChoice: selectedPaletteChoice,
+        fontChoice: selectedFontChoice,
       })
     );
   } catch {
@@ -143,6 +190,9 @@ function loadDraftSafe() {
     }
     if (typeof parsed.paletteChoice === 'string') {
       selectPaletteChoice(parsed.paletteChoice);
+    }
+    if (typeof parsed.fontChoice === 'string') {
+      selectFontChoice(parsed.fontChoice);
     }
   } catch {
     // Ignore malformed draft
@@ -216,6 +266,73 @@ function selectPaletteChoice(choice) {
   }
 }
 
+function buildFontButtons() {
+  fontGrid.innerHTML = '';
+  const options = [
+    ...FONTS.map((f) => ({
+      id: f.id,
+      name: f.name,
+      tag: f.tag,
+      isRandom: false,
+    })),
+    {
+      id: 'random',
+      name: '✦ 随机字体',
+      tag: '生成时随机揭晓',
+      isRandom: true,
+    },
+  ];
+
+  for (const opt of options) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = opt.isRandom ? 'font-btn is-random' : 'font-btn';
+    btn.dataset.fontChoice = opt.id;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', 'false');
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'font-btn-name';
+    nameSpan.textContent = opt.name;
+
+    const tagSpan = document.createElement('span');
+    tagSpan.className = 'font-btn-tag';
+    tagSpan.textContent = opt.tag;
+
+    btn.append(nameSpan, tagSpan);
+    btn.addEventListener('click', () => {
+      selectFontChoice(opt.id);
+      saveDraftSafe();
+    });
+    fontGrid.appendChild(btn);
+  }
+}
+
+function selectFontChoice(choice, { loadFont = true } = {}) {
+  const valid = choice === 'random' || FONTS.some((f) => f.id === choice);
+  selectedFontChoice = valid ? choice : DEFAULT_FONT_ID;
+
+  const buttons = fontGrid.querySelectorAll('.font-btn');
+  for (const btn of buttons) {
+    const active = btn.dataset.fontChoice === selectedFontChoice;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  }
+
+  if (selectedFontChoice === 'random') {
+    fontCaption.textContent = '生成时随机揭晓';
+    if (loadFont) {
+      applyCardFont(DEFAULT_FONT_ID);
+    }
+  } else {
+    const font = getFontById(selectedFontChoice);
+    fontCaption.textContent = `${font.name} · ${font.tag}`;
+    if (loadFont) {
+      applyCardFont(font.id);
+    }
+  }
+}
+
 function setViewState(nextState) {
   body.dataset.state = nextState;
   if (nextState !== 'tree') {
@@ -235,7 +352,9 @@ function enterComposeState({ resetUrl = true, prefillFromCurrent = false } = {})
     inputName.value = currentCard.name;
     inputBlessing.value = currentCard.blessing;
     selectPaletteChoice(currentCard.palette);
+    selectFontChoice(currentCard.font);
     updateCharCounts();
+    updateFontPreviewText();
   }
 
   if (resetUrl && window.location.search) {
@@ -254,6 +373,7 @@ function enterEnvelopeState(card, { syncUrl = true } = {}) {
   currentCard = card;
   currentModel = buildTreeModel(card);
   applyThemeCss(card.palette);
+  applyCardFont(card.font);
 
   envelopeRecipient.textContent = card.name;
   envelopeCard.classList.remove('is-opening', 'is-leaving');
@@ -281,9 +401,13 @@ function openEnvelopeToTree() {
 
   // Populate tree screen typography before reveal
   const palette = getPaletteById(currentCard.palette);
+  const font = getFontById(currentCard.font);
   treeRecipient.textContent = `To ${currentCard.name}`;
   treeBlessing.textContent = `“${currentCard.blessing}”`;
-  treeMeta.textContent = `✦ ${palette.name} · 专属圣诞星光树 ✦`;
+  treeMeta.textContent = `✦ ${palette.name} · ${font.name} · 专属圣诞星光树 ✦`;
+
+  // Ensure the card font is loaded before marking tree ready
+  const fontReadyPromise = activeFontPromise;
 
   // Trigger radial stardust celebration burst from envelope seal center
   const rect = envelopeCard.getBoundingClientRect();
@@ -312,7 +436,11 @@ function openEnvelopeToTree() {
         renderTreeCanvas(treeCanvas, currentModel, 1);
         viewEnvelope.hidden = true;
         body.dataset.state = 'tree';
-        body.dataset.treeReady = 'true';
+        fontReadyPromise.finally(() => {
+          if (body.dataset.state === 'tree') {
+            body.dataset.treeReady = 'true';
+          }
+        });
       }
     };
     revealRafId = requestAnimationFrame(step);
@@ -385,11 +513,13 @@ function bindEvents() {
   inputName.addEventListener('input', () => {
     nameError.hidden = true;
     updateCharCounts();
+    updateFontPreviewText();
     saveDraftSafe();
   });
 
   inputBlessing.addEventListener('input', () => {
     updateCharCounts();
+    updateFontPreviewText();
     saveDraftSafe();
   });
 
@@ -406,6 +536,7 @@ function bindEvents() {
     inputBlessing.value = DEFAULT_BLESSINGS[inspireIdx % DEFAULT_BLESSINGS.length];
     inspireIdx += 1;
     updateCharCounts();
+    updateFontPreviewText();
     saveDraftSafe();
   });
 
@@ -423,6 +554,7 @@ function bindEvents() {
       name: trimmedName,
       blessing: inputBlessing.value,
       paletteChoice: selectedPaletteChoice,
+      fontChoice: selectedFontChoice,
     });
     enterEnvelopeState(card, { syncUrl: true });
   });
@@ -505,17 +637,23 @@ function bindEvents() {
 
 function init() {
   buildPaletteButtons();
+  buildFontButtons();
   selectPaletteChoice(DEFAULT_PALETTE_ID);
+  selectFontChoice(DEFAULT_FONT_ID, { loadFont: false });
   bindEvents();
   sky.start();
 
-  // If URL carries a shared card (?n=...), jump directly to the Envelope state!
+  // If URL carries a shared card (?n=...), jump directly to the Envelope state
+  // and lazy-load ONLY the font referenced by that shared card!
   const sharedCard = parseCardFromSearch(window.location.search);
   if (sharedCard) {
     enterEnvelopeState(sharedCard, { syncUrl: false });
   } else {
     loadDraftSafe();
     updateCharCounts();
+    updateFontPreviewText();
+    // Load only the selected font (default 'serif' on fresh visit; never preload the other 5)
+    applyCardFont(selectedFontChoice === 'random' ? DEFAULT_FONT_ID : selectedFontChoice);
     setViewState('compose');
   }
 }

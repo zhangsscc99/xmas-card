@@ -23,6 +23,7 @@
   --surface-input: rgba(8, 6, 16, 0.65);
 
   --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "PingFang SC", Georgia, serif;
+  --font-card: "XmasNotoSerif", "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
   --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
 
   --safe-top: env(safe-area-inset-top, 0px);
@@ -403,6 +404,95 @@ textarea:focus-visible {
   box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
 }
 
+/* Font 3x2 + full-width random grid */
+.font-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.font-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 6px 6px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 248, 252, 0.86);
+  transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.font-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.font-btn:active {
+  transform: scale(0.96);
+}
+
+.font-btn.is-active {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+  box-shadow: 0 0 18px var(--accent-soft);
+}
+
+.font-btn.is-random {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 12px;
+}
+
+.font-btn-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.font-btn-tag {
+  font-size: 10px;
+  color: var(--text-subtle);
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.font-btn.is-active .font-btn-tag {
+  color: var(--accent);
+}
+
+.font-preview {
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(8, 6, 16, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.font-preview-text {
+  font-family: var(--font-card);
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: rgba(255, 248, 252, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  text-shadow: 0 0 14px var(--accent-soft);
+}
+
 /* Primary CTA */
 .primary-cta {
   position: relative;
@@ -654,9 +744,11 @@ textarea:focus-visible {
 }
 
 .address-name {
-  font-family: var(--font-serif);
-  font-size: 26px;
-  font-weight: 600;
+  font-family: var(--font-card);
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 36px;
+  min-height: 36px;
   color: #ffffff;
   letter-spacing: 0.06em;
   text-shadow: 0 0 18px var(--accent-soft);
@@ -844,9 +936,10 @@ textarea:focus-visible {
 
 .tree-recipient {
   margin: 4px 0 0;
-  font-family: var(--font-serif);
-  font-size: 26px;
-  font-weight: 600;
+  font-family: var(--font-card);
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.3;
   letter-spacing: 0.05em;
   color: #ffffff;
   text-shadow: 0 0 22px var(--accent-glow);
@@ -868,8 +961,9 @@ textarea:focus-visible {
 
 .tree-blessing {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 16px;
+  font-family: var(--font-card);
+  font-size: 17px;
+  font-weight: 400;
   line-height: 1.62;
   color: rgba(255, 250, 255, 0.95);
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
