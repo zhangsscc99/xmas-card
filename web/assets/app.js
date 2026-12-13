@@ -1,0 +1,523 @@
+/**
+ * Main application controller for H5 Random Christmas Tree Card.
+ * Manages the 3-state flow (compose -> envelope -> tree), URL persistence,
+ * smooth envelope-open choreography, deterministic Canvas 2D rendering,
+ * 1080x1920 PNG poster download, and link sharing.
+ */
+
+import { AmbientSky } from './ambient-fx.js';
+import {
+  DEFAULT_BLESSINGS,
+  DEFAULT_PALETTE_ID,
+  PALETTES,
+  getPaletteById,
+} from './palettes.js';
+import { buildTreeModel, exportPosterPngBlob, renderTreeCanvas } from './tree-renderer.js';
+import {
+  MAX_BLESSING_LEN,
+  MAX_NAME_LEN,
+  buildCardPayload,
+  buildShareUrl,
+  encodeCardToSearch,
+  parseCardFromSearch,
+} from './url-state.js';
+
+const DRAFT_KEY = 'xmas-card-compose-draft-v1';
+
+// DOM Elements
+const body = document.body;
+const viewCompose = document.getElementById('view-compose');
+const viewEnvelope = document.getElementById('view-envelope');
+const viewTree = document.getElementById('view-tree');
+
+const composeForm = document.getElementById('compose-form');
+const inputName = document.getElementById('input-name');
+const inputBlessing = document.getElementById('input-blessing');
+const nameCount = document.getElementById('name-count');
+const blessingCount = document.getElementById('blessing-count');
+const nameError = document.getElementById('name-error');
+const paletteGrid = document.getElementById('palette-grid');
+const paletteCaption = document.getElementById('palette-caption');
+const btnInspire = document.getElementById('btn-inspire');
+
+const envelopeCard = document.getElementById('envelope-card');
+const envelopeRecipient = document.getElementById('envelope-recipient');
+const btnEnvEdit = document.getElementById('btn-env-edit');
+const btnEnvShare = document.getElementById('btn-env-share');
+
+const treeCanvas = document.getElementById('tree-canvas');
+const treeRecipient = document.getElementById('tree-recipient');
+const treeBlessing = document.getElementById('tree-blessing');
+const treeMeta = document.getElementById('tree-meta');
+const btnTreeEnvelope = document.getElementById('btn-tree-envelope');
+const btnTreeNew = document.getElementById('btn-tree-new');
+const btnSavePng = document.getElementById('btn-save-png');
+const btnShareLink = document.getElementById('btn-share-link');
+
+const shareModal = document.getElementById('share-modal');
+const shareModalBackdrop = document.getElementById('share-modal-backdrop');
+const shareUrlInput = document.getElementById('share-url-input');
+const btnShareClose = document.getElementById('btn-share-close');
+const btnCopyUrl = document.getElementById('btn-copy-url');
+const btnNativeShare = document.getElementById('btn-native-share');
+
+const toastEl = document.getElementById('toast');
+const ambientCanvas = document.getElementById('ambient-canvas');
+
+// App State
+const sky = new AmbientSky(ambientCanvas);
+let selectedPaletteChoice = DEFAULT_PALETTE_ID;
+let currentCard = null;
+let currentModel = null;
+let inspireIdx = 0;
+let openingTimers = [];
+let revealRafId = 0;
+let toastTimer = 0;
+
+function applyThemeCss(paletteId) {
+  const p = getPaletteById(paletteId);
+  const root = document.documentElement.style;
+  root.setProperty('--bg-top', p.bgTop);
+  root.setProperty('--bg-mid', p.bgMid);
+  root.setProperty('--bg-bottom', p.bgBottom);
+  root.setProperty('--accent', p.uiAccent);
+  root.setProperty('--accent-soft', p.uiAccentSoft);
+  root.setProperty('--accent-glow', p.swatchGlow);
+  root.setProperty('--seal-bg', p.sealBg);
+  root.setProperty('--seal-rim', p.sealRim);
+  body.dataset.palette = p.id;
+  sky.setPalette(p.id);
+}
+
+function showToast(message) {
+  toastEl.textContent = message;
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastEl.hidden = true;
+  }, 2400);
+}
+
+function clearPendingTransitions() {
+  for (const id of openingTimers) clearTimeout(id);
+  openingTimers = [];
+  if (revealRafId) {
+    cancelAnimationFrame(revealRafId);
+    revealRafId = 0;
+  }
+}
+
+function updateCharCounts() {
+  const nLen = Array.from(inputName.value).length;
+  const bLen = Array.from(inputBlessing.value).length;
+  nameCount.textContent = `${nLen}/${MAX_NAME_LEN}`;
+  blessingCount.textContent = `${bLen}/${MAX_BLESSING_LEN}`;
+}
+
+function saveDraftSafe() {
+  // Draft only (never used for restoring shared links)
+  try {
+    localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        name: inputName.value,
+        blessing: inputBlessing.value,
+        paletteChoice: selectedPaletteChoice,
+      })
+    );
+  } catch {
+    // Ignore storage errors in private mode
+  }
+}
+
+function loadDraftSafe() {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.name === 'string') {
+      inputName.value = Array.from(parsed.name).slice(0, MAX_NAME_LEN).join('');
+    }
+    if (typeof parsed.blessing === 'string') {
+      inputBlessing.value = Array.from(parsed.blessing).slice(0, MAX_BLESSING_LEN).join('');
+    }
+    if (typeof parsed.paletteChoice === 'string') {
+      selectPaletteChoice(parsed.paletteChoice);
+    }
+  } catch {
+    // Ignore malformed draft
+  }
+}
+
+function buildPaletteButtons() {
+  paletteGrid.innerHTML = '';
+  const options = [
+    ...PALETTES.map((p) => ({
+      id: p.id,
+      label: p.name,
+      swatch: p.swatch,
+      glow: p.swatchGlow,
+      isRandom: false,
+    })),
+    {
+      id: 'random',
+      label: '随机星光',
+      swatch: '#ffffff',
+      glow: 'rgba(255, 255, 255, 0.45)',
+      isRandom: true,
+    },
+  ];
+
+  for (const opt of options) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'palette-btn';
+    btn.dataset.paletteChoice = opt.id;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', 'false');
+    btn.style.setProperty('--swatch-color', opt.swatch);
+    btn.style.setProperty('--swatch-bg', opt.swatch);
+    btn.style.setProperty('--swatch-glow', opt.glow);
+
+    const orb = document.createElement('span');
+    orb.className = opt.isRandom ? 'palette-orb is-random' : 'palette-orb';
+    orb.setAttribute('aria-hidden', 'true');
+
+    const text = document.createElement('span');
+    text.textContent = opt.label;
+
+    btn.append(orb, text);
+    btn.addEventListener('click', () => {
+      selectPaletteChoice(opt.id);
+      saveDraftSafe();
+    });
+    paletteGrid.appendChild(btn);
+  }
+}
+
+function selectPaletteChoice(choice) {
+  const valid = choice === 'random' || PALETTES.some((p) => p.id === choice);
+  selectedPaletteChoice = valid ? choice : DEFAULT_PALETTE_ID;
+
+  const buttons = paletteGrid.querySelectorAll('.palette-btn');
+  for (const btn of buttons) {
+    const active = btn.dataset.paletteChoice === selectedPaletteChoice;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  }
+
+  if (selectedPaletteChoice === 'random') {
+    paletteCaption.textContent = '生成时随机揭晓';
+    applyThemeCss(DEFAULT_PALETTE_ID);
+  } else {
+    const p = getPaletteById(selectedPaletteChoice);
+    paletteCaption.textContent = p.name;
+    applyThemeCss(p.id);
+  }
+}
+
+function setViewState(nextState) {
+  body.dataset.state = nextState;
+  if (nextState !== 'tree') {
+    delete body.dataset.treeReady;
+  }
+
+  viewCompose.hidden = nextState !== 'compose';
+  viewEnvelope.hidden = nextState !== 'envelope' && nextState !== 'opening';
+  viewTree.hidden = nextState !== 'tree' && nextState !== 'opening';
+}
+
+function enterComposeState({ resetUrl = true, prefillFromCurrent = false } = {}) {
+  clearPendingTransitions();
+  closeShareModal();
+
+  if (prefillFromCurrent && currentCard) {
+    inputName.value = currentCard.name;
+    inputBlessing.value = currentCard.blessing;
+    selectPaletteChoice(currentCard.palette);
+    updateCharCounts();
+  }
+
+  if (resetUrl && window.location.search) {
+    window.history.replaceState(null, '', window.location.pathname);
+  }
+
+  viewTree.classList.remove('is-visible');
+  envelopeCard.classList.remove('is-opening', 'is-leaving');
+  setViewState('compose');
+}
+
+function enterEnvelopeState(card, { syncUrl = true } = {}) {
+  clearPendingTransitions();
+  closeShareModal();
+
+  currentCard = card;
+  currentModel = buildTreeModel(card);
+  applyThemeCss(card.palette);
+
+  envelopeRecipient.textContent = card.name;
+  envelopeCard.classList.remove('is-opening', 'is-leaving');
+  envelopeCard.disabled = false;
+  viewTree.classList.remove('is-visible');
+
+  if (syncUrl) {
+    const search = encodeCardToSearch(card);
+    if (window.location.search !== search) {
+      window.history.replaceState(null, '', `${window.location.pathname}${search}`);
+    }
+  }
+
+  setViewState('envelope');
+}
+
+function openEnvelopeToTree() {
+  if (!currentCard || !currentModel) return;
+  if (body.dataset.state !== 'envelope') return;
+
+  clearPendingTransitions();
+  body.dataset.state = 'opening';
+  envelopeCard.disabled = true;
+  envelopeCard.classList.add('is-opening');
+
+  // Populate tree screen typography before reveal
+  const palette = getPaletteById(currentCard.palette);
+  treeRecipient.textContent = `To ${currentCard.name}`;
+  treeBlessing.textContent = `“${currentCard.blessing}”`;
+  treeMeta.textContent = `✦ ${palette.name} · 专属圣诞星光树 ✦`;
+
+  // Trigger radial stardust celebration burst from envelope seal center
+  const rect = envelopeCard.getBoundingClientRect();
+  sky.triggerBurst(rect.left + rect.width / 2, rect.top + rect.height * 0.48);
+
+  // Stage 1 (460ms): envelope slides down & dissolves; tree view mounts and begins spiral light-up
+  const t1 = window.setTimeout(() => {
+    envelopeCard.classList.add('is-leaving');
+    viewTree.hidden = false;
+    viewTree.classList.add('is-visible');
+
+    // Run smooth 60fps reveal animation (0 -> 1 over 700ms) settling on exact progress = 1
+    const start = performance.now();
+    const duration = 700;
+    const step = (now) => {
+      const elapsed = now - start;
+      const raw = Math.min(1, elapsed / duration);
+      // Cubic ease-out
+      const eased = 1 - Math.pow(1 - raw, 3);
+      renderTreeCanvas(treeCanvas, currentModel, eased);
+      if (raw < 1) {
+        revealRafId = requestAnimationFrame(step);
+      } else {
+        revealRafId = 0;
+        // Exact canonical final render at progress = 1.0
+        renderTreeCanvas(treeCanvas, currentModel, 1);
+        viewEnvelope.hidden = true;
+        body.dataset.state = 'tree';
+        body.dataset.treeReady = 'true';
+      }
+    };
+    revealRafId = requestAnimationFrame(step);
+  }, 460);
+
+  openingTimers.push(t1);
+}
+
+async function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  try {
+    shareUrlInput.value = text;
+    shareUrlInput.select();
+    shareUrlInput.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  }
+}
+
+function openShareModal() {
+  if (!currentCard) return;
+  const url = buildShareUrl(currentCard);
+  shareUrlInput.value = url;
+  btnNativeShare.hidden = typeof navigator.share !== 'function';
+  shareModal.hidden = false;
+}
+
+function closeShareModal() {
+  shareModal.hidden = true;
+}
+
+async function handleSavePng() {
+  if (!currentModel || !currentCard) return;
+  btnSavePng.disabled = true;
+  const label = btnSavePng.querySelector('span');
+  const prevText = label.textContent;
+  label.textContent = '生成中…';
+
+  try {
+    const blob = await exportPosterPngBlob(currentModel);
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeFileName = currentCard.name.replace(/[\\/:*?"<>|\s]+/g, '_') || 'xmas';
+    a.href = objectUrl;
+    a.download = `xmas-tree-${safeFileName}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+    showToast('已保存 1080×1920 圣诞贺卡图');
+  } catch {
+    showToast('保存图片失败，请重试');
+  } finally {
+    label.textContent = prevText;
+    btnSavePng.disabled = false;
+  }
+}
+
+// ==================== EVENT BINDINGS ====================
+
+function bindEvents() {
+  inputName.addEventListener('input', () => {
+    nameError.hidden = true;
+    updateCharCounts();
+    saveDraftSafe();
+  });
+
+  inputBlessing.addEventListener('input', () => {
+    updateCharCounts();
+    saveDraftSafe();
+  });
+
+  // Mobile keyboard ergonomics: keep focused field cleanly visible
+  for (const el of [inputName, inputBlessing]) {
+    el.addEventListener('focus', () => {
+      window.setTimeout(() => {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 220);
+    });
+  }
+
+  btnInspire.addEventListener('click', () => {
+    inputBlessing.value = DEFAULT_BLESSINGS[inspireIdx % DEFAULT_BLESSINGS.length];
+    inspireIdx += 1;
+    updateCharCounts();
+    saveDraftSafe();
+  });
+
+  composeForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const trimmedName = inputName.value.trim();
+    if (!trimmedName) {
+      nameError.textContent = '请先输入想祝福的人的名字（1–16 字）';
+      nameError.hidden = false;
+      inputName.focus();
+      return;
+    }
+
+    const card = buildCardPayload({
+      name: trimmedName,
+      blessing: inputBlessing.value,
+      paletteChoice: selectedPaletteChoice,
+    });
+    enterEnvelopeState(card, { syncUrl: true });
+  });
+
+  envelopeCard.addEventListener('click', () => {
+    openEnvelopeToTree();
+  });
+
+  btnEnvEdit.addEventListener('click', () => {
+    enterComposeState({ resetUrl: true, prefillFromCurrent: true });
+  });
+
+  btnEnvShare.addEventListener('click', async () => {
+    if (!currentCard) return;
+    const url = buildShareUrl(currentCard);
+    const copied = await copyText(url);
+    showToast(copied ? '信封分享链接已复制' : '请复制下方分享链接');
+    openShareModal();
+  });
+
+  btnTreeEnvelope.addEventListener('click', () => {
+    if (!currentCard) return;
+    enterEnvelopeState(currentCard, { syncUrl: false });
+  });
+
+  btnTreeNew.addEventListener('click', () => {
+    enterComposeState({ resetUrl: true, prefillFromCurrent: false });
+  });
+
+  btnSavePng.addEventListener('click', handleSavePng);
+
+  btnShareLink.addEventListener('click', async () => {
+    if (!currentCard) return;
+    const url = buildShareUrl(currentCard);
+    const copied = await copyText(url);
+    showToast(copied ? '分享链接已复制，发给朋友拆信封吧' : '请复制下方分享链接');
+    openShareModal();
+  });
+
+  btnCopyUrl.addEventListener('click', async () => {
+    const ok = await copyText(shareUrlInput.value);
+    showToast(ok ? '链接已复制到剪贴板' : '请手动长按输入框复制');
+  });
+
+  btnNativeShare.addEventListener('click', async () => {
+    if (!currentCard || typeof navigator.share !== 'function') return;
+    try {
+      await navigator.share({
+        title: `给 ${currentCard.name} 的圣诞树信封`,
+        text: currentCard.blessing,
+        url: buildShareUrl(currentCard),
+      });
+    } catch {
+      // User cancelled system share sheet; ignore cleanly
+    }
+  });
+
+  btnShareClose.addEventListener('click', closeShareModal);
+  shareModalBackdrop.addEventListener('click', closeShareModal);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !shareModal.hidden) {
+      closeShareModal();
+    }
+  });
+
+  // Re-render deterministic tree cleanly on viewport resize
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    if (body.dataset.state === 'tree' && currentModel) {
+      clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        renderTreeCanvas(treeCanvas, currentModel, 1);
+      }, 80);
+    }
+  });
+}
+
+// ==================== INITIALIZATION ====================
+
+function init() {
+  buildPaletteButtons();
+  selectPaletteChoice(DEFAULT_PALETTE_ID);
+  bindEvents();
+  sky.start();
+
+  // If URL carries a shared card (?n=...), jump directly to the Envelope state!
+  const sharedCard = parseCardFromSearch(window.location.search);
+  if (sharedCard) {
+    enterEnvelopeState(sharedCard, { syncUrl: false });
+  } else {
+    loadDraftSafe();
+    updateCharCounts();
+    setViewState('compose');
+  }
+}
+
+init();
