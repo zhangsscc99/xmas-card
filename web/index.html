@@ -142,17 +142,6 @@
             </div>
           </div>
 
-          <!-- Vertical Column Order Picker -->
-          <div class="field-group">
-            <div class="field-label-row">
-              <span class="field-label">左侧竖排列序</span>
-              <span id="order-caption" class="palette-caption">传统竖排（右→左）</span>
-            </div>
-            <div id="order-grid" class="order-grid" role="radiogroup" aria-label="选择竖排列次序">
-              <!-- Populated deterministically by app.js -->
-            </div>
-          </div>
-
           <!-- Blessing Input -->
           <div class="field-group">
             <div class="field-label-row">
@@ -344,11 +333,11 @@
 
     <!-- ==================== STATE 3: LUMINOUS TREE ==================== -->
     <section id="view-tree" class="view view-tree" aria-label="专属圣诞树贺卡" hidden>
-      <!-- Deterministic procedural tree canvas (right-shifted for left vertical calligraphy) -->
+      <!-- Deterministic procedural tree canvas (full-width centered) -->
       <canvas id="tree-canvas" class="tree-canvas" aria-label="为你生成的发光圣诞树"></canvas>
 
-      <!-- Left-side vertical handwritten greeting columns (pixel-aligned with tree canvas) -->
-      <div id="tree-vertical-text" class="tree-vertical-text" aria-label="竖排圣诞祝福"></div>
+      <!-- Centered horizontal handwritten greeting header (pixel-aligned above tree canvas) -->
+      <div id="tree-header-text" class="tree-header-text" aria-label="圣诞祝福"></div>
 
       <div class="tree-overlay">
         <div class="top-nav">
