@@ -13,8 +13,10 @@ import { getPaletteById } from './palettes.js';
 import { createCardPrng, randInt, randRange } from './prng.js';
 import {
   computeCardLayout,
-  drawTextReadabilityScrim,
+  computeTreeGeometry,
   drawVerticalTextOnCanvas,
+  measureTreePixelsInBox,
+  scanTreeLeftContour,
 } from './vertical-layout.js';
 
 const spriteCache = new Map();
@@ -203,21 +205,21 @@ export function buildTreeModel(card) {
     });
   }
 
-  // 3. Outer ethereal stardust halo floating around the silhouette
+  // 3. Outer ethereal stardust halo hugging the pine silhouette
   const haloDots = [];
   const haloCount = 380;
   for (let i = 0; i < haloCount; i++) {
-    const v = randRange(prng, -0.06, 1.06);
+    const v = randRange(prng, 0.0, 1.03);
     const clampedV = Math.max(0.02, Math.min(1, v));
     const baseR = coneRadiusAt(clampedV, tierCount, lobeAmp);
-    const spread = randRange(prng, 0.92, 1.55);
+    const spread = randRange(prng, 0.88, 1.18);
     const side = prng() < 0.5 ? -1 : 1;
-    const x = side * baseR * spread * randRange(prng, 0.25, 1.05);
+    const x = side * baseR * spread * randRange(prng, 0.32, 1.0);
     haloDots.push({
       x,
       y: v,
-      size: randRange(prng, 0.0024, 0.0082),
-      alpha: randRange(prng, 0.14, 0.58),
+      size: randRange(prng, 0.0024, 0.0076),
+      alpha: randRange(prng, 0.14, 0.56),
       sprite: prng() > 0.6 ? 'tip' : 'mid',
       revealAt: randRange(prng, 0.35, 0.95),
     });
@@ -598,21 +600,33 @@ export function renderTreeToContext(ctx, model, layout, progress = 1) {
   const maxHalfW = typeof layout.maxHalfW === 'number' ? layout.maxHalfW : maxW * 1.65;
   const baseY = apexY + treeH;
 
-  // 1. Soft vertical atmospheric aura behind the tree (clamped cleanly inside centered bounds)
+  // 1. Conical atmospheric aura tightly hugging the Christmas tree silhouette
+  // (keeps upper-left night sky crisp & dark for zero-overlap vertical calligraphy)
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const auraRx = Math.min(maxW * 1.22, maxHalfW * 0.98);
-  const auraRy = treeH * 0.58;
-  ctx.translate(cx, apexY + treeH * 0.56);
-  ctx.scale(auraRx, auraRy);
-  const auraGrad = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
-  auraGrad.addColorStop(0, rgbStr(palette.foliageDeep, 0.34 * p));
-  auraGrad.addColorStop(0.52, rgbStr(palette.foliageDeep, 0.12 * p));
-  auraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = auraGrad;
-  ctx.beginPath();
-  ctx.arc(0, 0, 1, 0, Math.PI * 2);
-  ctx.fill();
+  const auraTiers = [
+    { v: 0.28, ryFrac: 0.15, rxScale: 1.06, alpha0: 0.24, alpha1: 0.08 },
+    { v: 0.50, ryFrac: 0.19, rxScale: 1.10, alpha0: 0.26, alpha1: 0.09 },
+    { v: 0.72, ryFrac: 0.22, rxScale: 1.13, alpha0: 0.28, alpha1: 0.10 },
+    { v: 0.90, ryFrac: 0.21, rxScale: 1.15, alpha0: 0.25, alpha1: 0.09 },
+  ];
+  for (const tier of auraTiers) {
+    const coneR = coneRadiusAt(tier.v, model.tierCount, model.lobeAmp);
+    const rx = Math.min(maxW * 1.18, maxHalfW * 0.96, Math.max(maxW * 0.24, coneR * maxW * tier.rxScale));
+    const ry = treeH * tier.ryFrac;
+    ctx.save();
+    ctx.translate(cx, apexY + treeH * tier.v);
+    ctx.scale(rx, ry);
+    const auraGrad = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+    auraGrad.addColorStop(0, rgbStr(palette.foliageDeep, tier.alpha0 * p));
+    auraGrad.addColorStop(0.52, rgbStr(palette.foliageDeep, tier.alpha1 * p));
+    auraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.restore();
 
   // 2. Swirling elliptical glowing stardust rings on the ground plane
@@ -1010,12 +1024,41 @@ export function drawSatinBowOnCanvas(ctx, cx, cy, scale, palette) {
 }
 
 /**
+ * Obtain the exact per-row leftmost pixel contour of the full (progress = 1) tree
+ * for a given (cssW, cssH, dpr), caching per model so reveal animations never jump.
+ */
+function getFullTreeLeftContour(model, geo, cssW, cssH, dpr, liveFullCtx = null) {
+  const key = `${geo.mode}:${cssW}x${cssH}@${dpr}`;
+  if (!model._contourCache) {
+    model._contourCache = new Map();
+  }
+  if (model._contourCache.has(key)) {
+    return model._contourCache.get(key);
+  }
+
+  let contour;
+  if (liveFullCtx) {
+    contour = scanTreeLeftContour(liveFullCtx, cssW, cssH);
+  } else {
+    const off = document.createElement('canvas');
+    off.width = Math.round(cssW * dpr);
+    off.height = Math.round(cssH * dpr);
+    const offCtx = off.getContext('2d', { willReadFrequently: true });
+    offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderTreeToContext(offCtx, model, geo.treeLayout, 1);
+    contour = scanTreeLeftContour(offCtx, cssW, cssH);
+  }
+  model._contourCache.set(key, contour);
+  return contour;
+}
+
+/**
  * Render the tree onto the live viewport canvas (transparent sky so the nocturnal backdrop
  * shines through and non-empty canvas pixel ratio directly reflects the glowing tree).
- * Restores the full-width centered tree (~94% width) and applies a soft feathered contrast
- * scrim (`source-atop`) behind the overlaid left vertical text so per-glyph contrast >= 4.5:1.
+ * Uses ZERO dimming scrim: instead scans the tree's true per-row luminous pixel contour and
+ * positions the vertical text box strictly outside the tree silhouette (0 luminous overlap).
  */
-export function renderTreeCanvas(canvas, model, progress = 1, { enableScrim = true } = {}) {
+export function renderTreeCanvas(canvas, model, progress = 1) {
   const rect = canvas.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cssW = Math.max(300, Math.round(rect.width || window.innerWidth));
@@ -1032,6 +1075,24 @@ export function renderTreeCanvas(canvas, model, progress = 1, { enableScrim = tr
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
 
+  const geo = computeTreeGeometry({
+    width: cssW,
+    height: cssH,
+    modelAspect: model.aspect,
+    mode: 'live',
+  });
+
+  renderTreeToContext(ctx, model, geo.treeLayout, progress);
+
+  const treeLeftContour = getFullTreeLeftContour(
+    model,
+    geo,
+    cssW,
+    cssH,
+    dpr,
+    progress >= 0.999 ? ctx : null
+  );
+
   const layout = computeCardLayout({
     width: cssW,
     height: cssH,
@@ -1039,12 +1100,13 @@ export function renderTreeCanvas(canvas, model, progress = 1, { enableScrim = tr
     modelAspect: model.aspect,
     mode: 'live',
     measureLatinWidth: createLatinMeasurer(model.card.font),
+    treeLeftContour,
   });
 
-  renderTreeToContext(ctx, model, layout.treeLayout, progress);
-  if (enableScrim && progress > 0.15) {
-    drawTextReadabilityScrim(ctx, layout, model.palette, { mode: 'live' });
+  if (progress >= 0.999) {
+    layout.treePixelAudit = measureTreePixelsInBox(ctx, layout.textBox, cssW, cssH, treeLeftContour);
   }
+
   if (typeof window !== 'undefined') {
     window.__XMAS_LAYOUT__ = layout;
   }
@@ -1053,10 +1115,10 @@ export function renderTreeCanvas(canvas, model, progress = 1, { enableScrim = tr
 
 /**
  * Export a full 1080x1920 high-resolution PNG poster (full-width centered tree + satin bow crest
- * + overlaid left vertical handwritten To <name> & blessing with soft twilight contrast scrim)
- * ready for saving to Photos or sharing to WeChat Moments.
+ * + left vertical handwritten To <name> & blessing strictly outside the scanned tree pixel contour,
+ * with ZERO dimming scrim over the tree) ready for saving to Photos or sharing to WeChat Moments.
  */
-export async function exportPosterPngBlob(model, { enableScrim = true } = {}) {
+export async function exportPosterPngBlob(model) {
   const { palette, card } = model;
   const cardFont = getFontById(card.font);
   await ensureFontLoaded(cardFont.id);
@@ -1068,6 +1130,21 @@ export async function exportPosterPngBlob(model, { enableScrim = true } = {}) {
   canvas.height = H;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
+  const geo = computeTreeGeometry({
+    width: W,
+    height: H,
+    modelAspect: model.aspect,
+    mode: 'poster',
+  });
+
+  // Render tree on a transparent 1080x1920 offscreen layer first to scan its exact pixel contour
+  const treeOnlyCanvas = document.createElement('canvas');
+  treeOnlyCanvas.width = W;
+  treeOnlyCanvas.height = H;
+  const treeOnlyCtx = treeOnlyCanvas.getContext('2d', { willReadFrequently: true });
+  renderTreeToContext(treeOnlyCtx, model, geo.treeLayout, 1);
+  const treeLeftContour = scanTreeLeftContour(treeOnlyCtx, W, H);
+
   const layout = computeCardLayout({
     width: W,
     height: H,
@@ -1075,7 +1152,9 @@ export async function exportPosterPngBlob(model, { enableScrim = true } = {}) {
     modelAspect: model.aspect,
     mode: 'poster',
     measureLatinWidth: createLatinMeasurer(cardFont.id),
+    treeLeftContour,
   });
+  layout.treePixelAudit = measureTreePixelsInBox(treeOnlyCtx, layout.textBox, W, H, treeLeftContour);
 
   const bgPrng = createCardPrng({ ...card, seed: `${card.seed}|poster-sky` });
 
@@ -1102,15 +1181,20 @@ export async function exportPosterPngBlob(model, { enableScrim = true } = {}) {
   ctx.fillStyle = neb;
   ctx.fillRect(0, 0, W, H);
 
-  // 2. Deterministic starry night sky (bokeh + fine stars)
+  // 2. Deterministic starry night sky (bokeh + fine stars; keep bright bokeh clear of text glyphs)
   const sprites = getPaletteSprites(palette);
+  const tb = layout.textBox;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < 420; i++) {
     const sx = bgPrng() * W;
     const sy = bgPrng() * H;
     const sr = randRange(bgPrng, 1.2, 6.2);
-    ctx.globalAlpha = randRange(bgPrng, 0.12, 0.62);
+    const sa = randRange(bgPrng, 0.12, 0.62);
+    const inTextZone =
+      sx >= tb.left - 8 && sx <= tb.right + 8 && sy >= tb.top - 24 && sy <= tb.bottom + 8;
+    if (inTextZone && sr > 2.2) continue;
+    ctx.globalAlpha = inTextZone ? sa * 0.35 : sa;
     const sp = i % 5 === 0 ? sprites.tip : sprites.white;
     ctx.drawImage(sp, sx - sr, sy - sr, sr * 2, sr * 2);
   }
@@ -1152,15 +1236,10 @@ export async function exportPosterPngBlob(model, { enableScrim = true } = {}) {
   ctx.fillText('M E R R Y   C H R I S T M A S', W / 2, 184);
   ctx.restore();
 
-  // 6. Render the full-width centered procedural Christmas tree in full glory
+  // 6. Render the full-width centered procedural Christmas tree untouched (zero scrim!)
   renderTreeToContext(ctx, model, layout.treeLayout, 1);
 
-  // 7. Apply soft twilight readability scrim behind overlaid left vertical text
-  if (enableScrim) {
-    drawTextReadabilityScrim(ctx, layout, palette, { mode: 'poster' });
-  }
-
-  // 8. Render the left-side vertical handwritten columns (To <name> + blessing)
+  // 7. Render the left-side vertical handwritten columns strictly outside tree luminous contour
   drawVerticalTextOnCanvas(ctx, layout, card, palette);
 
   // 9. Subtle editorial footer metadata

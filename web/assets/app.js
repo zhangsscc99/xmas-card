@@ -57,6 +57,7 @@ const inputBlessing = document.getElementById('input-blessing');
 const nameCount = document.getElementById('name-count');
 const blessingCount = document.getElementById('blessing-count');
 const nameError = document.getElementById('name-error');
+const blessingHint = document.getElementById('blessing-hint');
 const paletteGrid = document.getElementById('palette-grid');
 const paletteCaption = document.getElementById('palette-caption');
 const btnCustomColor = document.getElementById('btn-custom-color');
@@ -108,6 +109,7 @@ const ambientCanvas = document.getElementById('ambient-canvas');
 // App State
 const sky = new AmbientSky(ambientCanvas);
 let selectedPaletteChoice = DEFAULT_PALETTE_ID;
+let isCustomPanelOpen = false;
 let customHsl = (() => {
   const rgb = hexToRgb(DEFAULT_CUSTOM_HEX) || [255, 107, 157];
   return rgbToHsl(rgb[0], rgb[1], rgb[2]);
@@ -206,6 +208,37 @@ function updateCharCounts() {
   const bLen = Array.from(inputBlessing.value).length;
   nameCount.textContent = `${nLen}/${MAX_NAME_LEN}`;
   blessingCount.textContent = `${bLen}/${MAX_BLESSING_LEN}`;
+  blessingCount.classList.toggle('is-limit', bLen >= MAX_BLESSING_LEN);
+}
+
+function showBlessingLimitHint() {
+  if (!blessingHint) return;
+  blessingHint.textContent = `祝福语上限 ${MAX_BLESSING_LEN} 字，超长部分已自动截断以避让圣诞树`;
+  blessingHint.hidden = false;
+}
+
+function hideBlessingLimitHint() {
+  if (!blessingHint) return;
+  blessingHint.hidden = true;
+}
+
+function enforceBlessingInputLimit({ showHintOnTrim = true } = {}) {
+  const normalized = inputBlessing.value.replace(/[\r\n\t]+/g, ' ');
+  const chars = Array.from(normalized);
+  if (chars.length > MAX_BLESSING_LEN) {
+    inputBlessing.value = chars.slice(0, MAX_BLESSING_LEN).join('');
+    if (showHintOnTrim) {
+      showBlessingLimitHint();
+    }
+    return true;
+  }
+  if (normalized !== inputBlessing.value) {
+    inputBlessing.value = normalized;
+  }
+  if (chars.length < MAX_BLESSING_LEN) {
+    hideBlessingLimitHint();
+  }
+  return false;
 }
 
 function saveDraftSafe() {
@@ -364,7 +397,7 @@ function getEffectivePaletteChoice() {
   return selectedPaletteChoice;
 }
 
-function selectPaletteChoice(choice) {
+function selectPaletteChoice(choice, { openCustomPanel = false } = {}) {
   const parsedCustomHex = parseCustomPaletteId(choice);
   if (parsedCustomHex) {
     setCustomColorFromHex(parsedCustomHex, { applyTheme: false });
@@ -383,13 +416,14 @@ function selectPaletteChoice(choice) {
   }
 
   const isCustom = selectedPaletteChoice === 'custom';
+  isCustomPanelOpen = isCustom && Boolean(openCustomPanel);
   if (btnCustomColor) {
     btnCustomColor.classList.toggle('is-active', isCustom);
     btnCustomColor.setAttribute('aria-checked', isCustom ? 'true' : 'false');
-    btnCustomColor.setAttribute('aria-expanded', isCustom ? 'true' : 'false');
+    btnCustomColor.setAttribute('aria-expanded', isCustomPanelOpen ? 'true' : 'false');
   }
   if (customColorPanel) {
-    customColorPanel.hidden = !isCustom;
+    customColorPanel.hidden = !isCustomPanelOpen;
   }
 
   if (selectedPaletteChoice === 'random') {
@@ -727,7 +761,42 @@ function bindEvents() {
     saveDraftSafe();
   });
 
+  inputBlessing.addEventListener('beforeinput', (e) => {
+    if (!e.inputType || !e.inputType.startsWith('insert')) return;
+    if (typeof e.data !== 'string' || !e.data.length) return;
+    const start = inputBlessing.selectionStart ?? inputBlessing.value.length;
+    const end = inputBlessing.selectionEnd ?? inputBlessing.value.length;
+    const nextVal =
+      inputBlessing.value.slice(0, start) +
+      e.data.replace(/[\r\n\t]+/g, ' ') +
+      inputBlessing.value.slice(end);
+    if (Array.from(nextVal).length > MAX_BLESSING_LEN) {
+      showBlessingLimitHint();
+    }
+  });
+
+  inputBlessing.addEventListener('paste', (e) => {
+    const pasted = e.clipboardData?.getData('text');
+    if (typeof pasted !== 'string' || !pasted.length) return;
+    const start = inputBlessing.selectionStart ?? inputBlessing.value.length;
+    const end = inputBlessing.selectionEnd ?? inputBlessing.value.length;
+    const nextVal =
+      inputBlessing.value.slice(0, start) +
+      pasted.replace(/[\r\n\t]+/g, ' ') +
+      inputBlessing.value.slice(end);
+    const chars = Array.from(nextVal);
+    if (chars.length > MAX_BLESSING_LEN) {
+      e.preventDefault();
+      inputBlessing.value = chars.slice(0, MAX_BLESSING_LEN).join('');
+      showBlessingLimitHint();
+      updateCharCounts();
+      updateFontPreviewText();
+      saveDraftSafe();
+    }
+  });
+
   inputBlessing.addEventListener('input', () => {
+    enforceBlessingInputLimit({ showHintOnTrim: true });
     updateCharCounts();
     updateFontPreviewText();
     saveDraftSafe();
@@ -745,6 +814,7 @@ function bindEvents() {
   btnInspire.addEventListener('click', () => {
     inputBlessing.value = DEFAULT_BLESSINGS[inspireIdx % DEFAULT_BLESSINGS.length];
     inspireIdx += 1;
+    hideBlessingLimitHint();
     updateCharCounts();
     updateFontPreviewText();
     saveDraftSafe();
@@ -752,7 +822,17 @@ function bindEvents() {
 
   if (btnCustomColor) {
     btnCustomColor.addEventListener('click', () => {
-      selectPaletteChoice('custom');
+      if (selectedPaletteChoice === 'custom' && isCustomPanelOpen) {
+        isCustomPanelOpen = false;
+        if (customColorPanel) {
+          customColorPanel.hidden = true;
+        }
+        btnCustomColor.setAttribute('aria-expanded', 'false');
+        btnCustomColor.setAttribute('aria-checked', 'true');
+        btnCustomColor.classList.add('is-active');
+      } else {
+        selectPaletteChoice('custom', { openCustomPanel: true });
+      }
       saveDraftSafe();
     });
   }
@@ -764,7 +844,7 @@ function bindEvents() {
       l: Math.max(0, Math.min(100, Math.round(Number(sliderLight.value) || 0))),
     };
     if (selectedPaletteChoice !== 'custom') {
-      selectPaletteChoice('custom');
+      selectPaletteChoice('custom', { openCustomPanel: true });
     } else {
       syncCustomPickerUi({ applyTheme: true });
     }

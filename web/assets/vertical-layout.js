@@ -1,24 +1,25 @@
 /**
  * Single-source-of-truth vertical typography & full-width centered tree layout engine.
  *
- * Restores the original generous centered Christmas tree proportion (~94% viewport width,
- * 367x541px @ 390x844, horizontally centered within ±0%), while overlaying the vertical
- * handwritten greeting ("To <name>" + blessing) on the upper-left side of the tree with:
- *   1. Strict non-overlap against the 3 tree subject forbidden zones:
- *      - topper (tree-top star / heart ornament)
- *      - trunkAxis (central luminous spine / trunk corridor)
- *      - giftBase (base gift box & focal light pool)
- *   2. Feathered nocturnal contrast scrim + soft dark ink shadow guaranteeing
- *      WCAG 2.1 per-glyph contrast >= 4.5:1 even where text overlaps bright left boughs.
+ * Guarantees:
+ *   1. Full-width centered Christmas tree (>= 92% width, default 94% live / 93.5% poster,
+ *      horizontally centered within ±0%).
+ *   2. ZERO scrim / dimming mask over the tree — instead, scans the actual per-row leftmost
+ *      luminous pixel contour of the rendered tree and places the entire vertical text bounding
+ *      box strictly to the LEFT of the tree silhouette with explicit safety clearance.
+ *   3. Tree luminous pixels inside textBox = 0 (for 390x844 live screen, 1080x1920 live,
+ *      and 1080x1920 exported PNG poster, including 16-char name + 16-char blessing extremes).
+ *   4. Aesthetic short-blessing vertical typography: 1-2 balanced columns, "To <name>" on the
+ *      tree-adjacent column (RTL default) and blessing to its left, with automatic font scaling
+ *      and column selection against the live pixel contour.
  *
  * Shared identically by:
  *   1. Live H5 tree screen (#tree-canvas + #tree-vertical-text DOM overlay)
  *   2. 1080x1920 high-resolution Canvas 2D PNG poster export
- *   3. Comparison sample generator & Playwright geometric/contrast assertions
+ *   3. Comparison sample generator & Playwright zero-overlap / contrast assertions
  */
 
 import { getFontById, getFontStack } from './fonts.js';
-import { hexToRgb } from './palettes.js';
 
 export const COLUMN_ORDERS = [
   {
@@ -37,6 +38,11 @@ export const COLUMN_ORDERS = [
 
 export const DEFAULT_COLUMN_ORDER = 'rtl';
 
+// Strict luminous-pixel thresholds used for both contour scanning and zero-overlap verification
+export const TREE_CONTOUR_ALPHA_MIN = 6; // Ultra-conservative scan: treats any visible alpha > 6 as tree boundary
+export const TREE_LUMINOUS_ALPHA_MIN = 12; // Verification threshold: any pixel with a > 12 && r+g+b > 30
+export const TREE_LUMINOUS_RGB_SUM_MIN = 30;
+
 export function normalizeColumnOrder(raw) {
   return raw === 'ltr' ? 'ltr' : 'rtl';
 }
@@ -46,19 +52,19 @@ const ROTATED_PUNCT_RE = /^[—…～（）《》〈〉「」『』()~\-–]$/;
 const LATIN_RUN_RE = /^[A-Za-z0-9&'._+]+/;
 
 /**
- * Split blessing text into 1 column (<= 18 chars) or 2 balanced columns (19-40 chars),
- * preferring natural breaks immediately after punctuation.
+ * Split a short blessing (<= 16 chars) into either 1 column or 2 balanced columns,
+ * preferring natural breaks immediately after punctuation when splitting into 2 columns.
  */
-export function splitBlessingColumns(rawBlessing) {
+export function splitBlessingColumns(rawBlessing, targetCols = 1) {
   const clean = (rawBlessing || '').trim() || '圣诞快乐，岁岁常安';
   const chars = Array.from(clean);
-  if (chars.length <= 18) {
+  if (targetCols <= 1 || chars.length <= 6) {
     return [clean];
   }
 
   const punctSet = new Set(['，', '。', '！', '？', '、', '；', '：', '～', ',', '.', '!', '?', ';']);
-  const minCut = Math.floor(chars.length * 0.36);
-  const maxCut = Math.ceil(chars.length * 0.64);
+  const minCut = Math.max(2, Math.floor(chars.length * 0.34));
+  const maxCut = Math.min(chars.length - 2, Math.ceil(chars.length * 0.68));
   const target = chars.length * 0.5;
 
   let bestCut = -1;
@@ -180,9 +186,9 @@ function estimateTokenAdvance(token, fontSize, measureLatinWidth) {
     case 'space':
       return fontSize * 0.42;
     case 'tcy':
-      return token.isPrefix ? fontSize * 1.48 : fontSize * 1.16;
+      return token.isPrefix ? fontSize * 1.46 : fontSize * 1.14;
     case 'upright-latin':
-      return fontSize * 1.05;
+      return fontSize * 1.04;
     case 'rotated-latin': {
       const measured =
         typeof measureLatinWidth === 'function'
@@ -191,12 +197,12 @@ function estimateTokenAdvance(token, fontSize, measureLatinWidth) {
       return Math.max(fontSize * 1.1, measured + fontSize * 0.22);
     }
     case 'corner-punct':
-      return fontSize * 0.84;
+      return fontSize * 0.82;
     case 'rotated-punct':
-      return fontSize * 1.04;
+      return fontSize * 1.02;
     case 'upright':
     default:
-      return fontSize * 1.18;
+      return fontSize * 1.16;
   }
 }
 
@@ -224,24 +230,16 @@ export function rectsOverlap(a, b, tolerance = 0) {
 }
 
 /**
- * Compute complete deterministic layout for:
- *   - Full-size centered Christmas tree (>= 92% width, default 94% matching original 367x541 @ 390x844)
- *   - 3 explicit tree subject forbidden zones (topper, trunkAxis, giftBase)
- *   - Left-side overlaid vertical handwritten text columns strictly clear of all 3 forbidden zones
- *   - Per-glyph bounding cells for WCAG 2.1 contrast measurement & scrim placement
+ * Compute ONLY the full-width centered Christmas tree geometry & forbidden subject zones.
+ * Independent of text so the tree can be rendered first and its exact pixel contour scanned.
  */
-export function computeCardLayout({
+export function computeTreeGeometry({
   width,
   height,
-  card,
   modelAspect = 0.66,
   mode = 'live',
-  measureLatinWidth = null,
 }) {
   const isPoster = mode === 'poster';
-  const safeName = (card?.name || '').trim() || '挚友';
-  const safeBlessing = (card?.blessing || '').trim() || '圣诞快乐，岁岁常安';
-  const order = normalizeColumnOrder(card?.order);
 
   // Editorial stage box: full width on portrait (390x844, 1080x1920), centered 9:16 on desktop landscape
   let stageX = 0;
@@ -256,15 +254,13 @@ export function computeCardLayout({
 
   const scale = stageW / 390;
 
-  // ---- 1. Centered Full-Scale Tree Geometry (restoring original 94% width / 367x541 @ 390x844) ----
+  // Centered full-scale tree geometry (94% live / 93.5% poster, >= 92%, ±0% center offset)
   const treeCx = stageX + stageW * 0.5;
-  const targetWidthRatio = isPoster ? 0.935 : 0.94; // >= 92%, original = 94% (367/390)
+  const targetWidthRatio = isPoster ? 0.935 : 0.94;
   const targetTreeBoxW = stageW * targetWidthRatio;
-  // Tree outer silhouette + halo fits within ±1.22 * maxW (treeBox.width = 2.44 * maxW)
   const maxHalfW = stageW * 0.485;
   const maxW = targetTreeBoxW / 2.44;
 
-  // Height follows original proportion (541 / 367 ≈ 1.474 total height-to-width; treeH ≈ 439 @ 390x844)
   const topSafeTree = isPoster ? 220 : Math.max(82, Math.round(stageH * 0.10));
   const bottomSafeTree = isPoster ? 1715 : stageH - Math.max(114, Math.round(stageH * 0.135));
   const usableTreeH = bottomSafeTree - topSafeTree;
@@ -300,7 +296,7 @@ export function computeCardLayout({
     height: usableTreeH,
   };
 
-  // ---- 2. Explicit Tree Key-Subject Forbidden Zones (never occluded by vertical text) ----
+  // Explicit tree key-subject forbidden zones
   const topperRadius = treeH * 0.056;
   const topperCenterY = apexY - topperRadius * 0.92;
   const forbiddenZones = {
@@ -330,123 +326,420 @@ export function computeCardLayout({
     },
   };
 
-  // ---- 3. Left-Overlay Vertical Text Zone (strictly clear of topper, trunkAxis, and giftBase) ----
-  const leftMargin = isPoster ? 72 : Math.max(14, Math.round(stageW * 0.038));
-  const rightMargin = isPoster ? 72 : Math.max(12, Math.round(stageW * 0.03));
-  const minSubjectGap = isPoster ? 20 : Math.max(8, Math.round(stageW * 0.022));
+  return {
+    mode,
+    isPoster,
+    width,
+    height,
+    scale,
+    stage: { x: stageX, y: stageY, width: stageW, height: stageH },
+    treeZone,
+    treeLayout: {
+      cx: treeCx,
+      apexY,
+      treeH,
+      maxW,
+      maxHalfW,
+    },
+    treeBox,
+    treeWidthRatio,
+    treeCenterOffsetRatio,
+    forbiddenZones,
+  };
+}
 
-  const hardRightLimit =
+/**
+ * Scan every CSS row y in [0, cssH - 1] of a rendered transparent tree canvas
+ * and return Float32Array `leftContour` of length `cssH`, where `leftContour[y]` is
+ * the leftmost CSS x-coordinate containing any tree pixel (alpha > TREE_CONTOUR_ALPHA_MIN).
+ */
+export function scanTreeLeftContour(ctx, cssW, cssH) {
+  const pxW = ctx.canvas.width;
+  const pxH = ctx.canvas.height;
+  const data = ctx.getImageData(0, 0, pxW, pxH).data;
+  const scaleX = pxW / cssW;
+  const scaleY = pxH / cssH;
+  const contour = new Float32Array(cssH);
+  contour.fill(cssW);
+
+  for (let py = 0; py < pxH; py++) {
+    const cssY = Math.min(cssH - 1, Math.floor(py / scaleY));
+    const rowOffset = py * pxW * 4;
+    for (let px = 0; px < pxW; px++) {
+      const a = data[rowOffset + px * 4 + 3];
+      if (a > TREE_CONTOUR_ALPHA_MIN) {
+        const cssX = px / scaleX;
+        if (cssX < contour[cssY]) {
+          contour[cssY] = cssX;
+        }
+        break;
+      }
+    }
+  }
+  return contour;
+}
+
+/**
+ * Measure exact tree pixel counts inside a CSS-coordinate bounding box on a transparent tree canvas.
+ */
+export function measureTreePixelsInBox(ctx, box, cssW, cssH, contour = null) {
+  const pxW = ctx.canvas.width;
+  const pxH = ctx.canvas.height;
+  const scaleX = pxW / cssW;
+  const scaleY = pxH / cssH;
+  const data = ctx.getImageData(0, 0, pxW, pxH).data;
+
+  const x0 = Math.max(0, Math.floor(box.left * scaleX));
+  const x1 = Math.min(pxW - 1, Math.ceil(box.right * scaleX));
+  const y0 = Math.max(0, Math.floor(box.top * scaleY));
+  const y1 = Math.min(pxH - 1, Math.ceil(box.bottom * scaleY));
+
+  let totalBoxPixels = 0;
+  let luminousPixels = 0;
+  let brightLuminousPixels = 0;
+  let nonEmptyPixels = 0;
+
+  for (let py = y0; py <= y1; py++) {
+    const rowOffset = py * pxW * 4;
+    for (let px = x0; px <= x1; px++) {
+      totalBoxPixels += 1;
+      const i = rowOffset + px * 4;
+      const a = data[i + 3];
+      if (a > 12) {
+        nonEmptyPixels += 1;
+        const rgbSum = data[i] + data[i + 1] + data[i + 2];
+        if (a > TREE_LUMINOUS_ALPHA_MIN && rgbSum > TREE_LUMINOUS_RGB_SUM_MIN) {
+          luminousPixels += 1;
+        }
+        if (a > 24 && rgbSum > 70) {
+          brightLuminousPixels += 1;
+        }
+      }
+    }
+  }
+
+  let minGapCss = Infinity;
+  if (contour && contour.length > 0) {
+    const cy0 = Math.max(0, Math.floor(box.top));
+    const cy1 = Math.min(contour.length - 1, Math.ceil(box.bottom));
+    for (let y = cy0; y <= cy1; y++) {
+      const gap = contour[y] - box.right;
+      if (gap < minGapCss) minGapCss = gap;
+    }
+  }
+
+  return {
+    totalBoxPixels,
+    luminousPixels,
+    brightLuminousPixels,
+    nonEmptyPixels,
+    luminousRatioInBox: totalBoxPixels > 0 ? luminousPixels / totalBoxPixels : 0,
+    minHorizontalGapCss: Number.isFinite(minGapCss) ? Number(minGapCss.toFixed(2)) : null,
+  };
+}
+
+/**
+ * Build a conservative analytical fallback leftContour when computeCardLayout is invoked
+ * without a rendered canvas pixel scan.
+ */
+function buildAnalyticalLeftContour(geo) {
+  const { height, treeLayout } = geo;
+  const { cx, apexY, treeH, maxW } = treeLayout;
+  const contour = new Float32Array(height);
+  contour.fill(geo.width);
+
+  const topperR = treeH * 0.056;
+  const topperCy = apexY - topperR * 0.92;
+  const topperHaloR = topperR * 2.2;
+
+  for (let y = 0; y < height; y++) {
+    let leftX = geo.width;
+    const dyTopper = Math.abs(y - topperCy);
+    if (dyTopper < topperHaloR) {
+      const dx = Math.sqrt(Math.max(0, topperHaloR * topperHaloR - dyTopper * dyTopper));
+      leftX = Math.min(leftX, cx - dx);
+    }
+
+    if (y >= apexY - 8 && y <= apexY + treeH * 1.1) {
+      const v = Math.max(0, Math.min(1, (y - apexY) / treeH));
+      const base = 0.025 + 0.975 * Math.pow(v, 0.88);
+      const maxEnvelope = base * 1.14 * (v > 0.86 ? 1 + (v - 0.86) * 0.45 : 1) * 1.24;
+      leftX = Math.min(leftX, cx - maxEnvelope * maxW - 8 * geo.scale);
+    }
+    contour[y] = Math.max(0, leftX);
+  }
+  return contour;
+}
+
+function queryMinContourInRange(contour, yTop, yBottom, fallbackMax) {
+  const start = Math.max(0, Math.floor(yTop));
+  const end = Math.min(contour.length - 1, Math.ceil(yBottom));
+  let minX = fallbackMax;
+  for (let y = start; y <= end; y++) {
+    if (contour[y] < minX) {
+      minX = contour[y];
+    }
+  }
+  return minX;
+}
+
+/**
+ * Compute complete deterministic layout for:
+ *   - Full-size centered Christmas tree (>= 92% width)
+ *   - 3 explicit tree subject forbidden zones (topper, trunkAxis, giftBase)
+ *   - Left-side vertical handwritten text columns strictly OUTSIDE the scanned tree pixel contour
+ *     (ZERO tree luminous pixels inside textBox, NO dimming scrim over the tree)
+ */
+export function computeCardLayout({
+  width,
+  height,
+  card,
+  modelAspect = 0.66,
+  mode = 'live',
+  measureLatinWidth = null,
+  treeLeftContour = null,
+}) {
+  const geo = computeTreeGeometry({ width, height, modelAspect, mode });
+  const { isPoster, scale, stage, treeLayout, treeBox, treeZone, forbiddenZones } = geo;
+
+  const safeName = (card?.name || '').trim() || '挚友';
+  const safeBlessing = (card?.blessing || '').trim() || '圣诞快乐，岁岁常安';
+  const order = normalizeColumnOrder(card?.order);
+
+  const contour =
+    treeLeftContour && treeLeftContour.length === height
+      ? treeLeftContour
+      : buildAnalyticalLeftContour(geo);
+
+  // Outer left margin & tree contour clearance
+  const leftMargin = isPoster ? 72 : Math.max(12, Math.round(stage.width * 0.034));
+  const rightMargin = isPoster ? 72 : Math.max(12, Math.round(stage.width * 0.03));
+  const contourSafetyGap = isPoster ? 22 : Math.max(8, Math.round(8.5 * scale));
+  const minSubjectGap = isPoster ? 20 : Math.max(8, Math.round(stage.width * 0.022));
+
+  const hardForbiddenRight =
     Math.min(
       forbiddenZones.topper.left,
       forbiddenZones.trunkAxis.left,
       forbiddenZones.giftBase.left
     ) - minSubjectGap;
 
-  const textLeft = stageX + leftMargin;
-  const preferredTextRight = stageX + Math.round(stageW * 0.326);
-  const textRight = Math.min(preferredTextRight, Math.floor(hardRightLimit));
-
-  const textTop = isPoster ? 218 : Math.max(86, Math.round(stageH * 0.104));
-  const textBottom = Math.min(
-    Math.floor(forbiddenZones.giftBase.top - 10 * scale),
-    isPoster ? 1500 : stageH - Math.max(122, Math.round(stageH * 0.145))
+  const textLeft = stage.x + leftMargin;
+  const textTop = isPoster ? 224 : Math.max(84, Math.round(stage.height * 0.10));
+  const textBottomLimit = Math.min(
+    Math.floor(forbiddenZones.giftBase.top - 12 * scale),
+    isPoster ? 1480 : stage.height - Math.max(122, Math.round(stage.height * 0.145))
   );
+
+  const recipientTokens = tokenizeVerticalText(safeName, { isRecipient: true });
+  const blessingCharsLen = Array.from(safeBlessing).length;
+  const nameCharsLen = Array.from(safeName).length;
+
+  // Candidate column configurations:
+  //   - <= 10 chars: single poetic column (2-col total couplet with "To <name>")
+  //   - 11-16 chars: compare 1-col vs 2-col balanced couplet against the exact tree pixel contour
+  const candidateColCounts = blessingCharsLen <= 10 ? [1] : [1, 2];
+
+  const solveCandidate = (targetBlessCols) => {
+    const blessingParts = splitBlessingColumns(safeBlessing, targetBlessCols);
+    const numBlessCols = blessingParts.length;
+    const blessingTokenLists = blessingParts.map((part, idx) => {
+      const tks = tokenizeVerticalText(part, { isRecipient: false });
+      if (idx === 0) {
+        tks.unshift({ type: 'rotated-punct', text: '', display: '「', isLatin: false, isDecorQuote: true });
+      }
+      if (idx === blessingParts.length - 1) {
+        tks.push({ type: 'rotated-punct', text: '', display: '」', isLatin: false, isDecorQuote: true });
+      }
+      return tks;
+    });
+
+    // Base generous typography sizes at k = 1.0
+    const baseRecFont = (numBlessCols === 1 ? 24.0 : 22.0) * scale;
+    const baseBlessFont = (numBlessCols === 1 ? 19.2 : 17.8) * scale;
+    const baseMainGap = (numBlessCols === 1 ? 12.0 : 10.0) * scale;
+    const baseSubGap = 6.5 * scale;
+    const baseStepDown = (nameCharsLen >= 11 ? 10 : numBlessCols === 1 ? 24 : 20) * scale;
+
+    const evalAtScale = (k) => {
+      const recFontSize = baseRecFont * k;
+      const blessFontSize = baseBlessFont * k;
+      const recMeasure = measureColumnTokens(recipientTokens, recFontSize, measureLatinWidth);
+      const blessMeasures = blessingTokenLists.map((tks) =>
+        measureColumnTokens(tks, blessFontSize, measureLatinWidth)
+      );
+      const maxBlessH = Math.max(...blessMeasures.map((m) => m.total));
+
+      const recColW = recFontSize * 1.22;
+      const blessColW = blessFontSize * 1.20;
+      const mainGap = Math.max(5 * scale, baseMainGap * k);
+      const subGap = Math.max(3.5 * scale, baseSubGap * k);
+      const blessStepDown = baseStepDown * k;
+
+      const totalGroupW =
+        recColW + mainGap + numBlessCols * blessColW + Math.max(0, numBlessCols - 1) * subGap;
+      const totalGroupH = Math.max(recMeasure.total, blessStepDown + maxBlessH);
+
+      const y0 = textTop;
+      const y1 = y0 + totalGroupH;
+      if (y1 > textBottomLimit) {
+        return { feasible: false };
+      }
+
+      // Check contour from decorative ✦ above recipient col through full textBox bottom + safety pad
+      const starHeadroom = 22 * scale;
+      const scanTop = Math.max(0, y0 - starHeadroom);
+      const scanBottom = Math.min(height - 1, y1 + 4 * scale);
+      const minContourX = queryMinContourInRange(contour, scanTop, scanBottom, stage.x + stage.width);
+      const allowedRight = Math.min(hardForbiddenRight, minContourX - contourSafetyGap);
+      const availW = allowedRight - textLeft;
+
+      if (totalGroupW > availW) {
+        return { feasible: false };
+      }
+
+      return {
+        feasible: true,
+        k,
+        numBlessCols,
+        blessingParts,
+        blessingTokenLists,
+        recFontSize,
+        blessFontSize,
+        recMeasure,
+        blessMeasures,
+        maxBlessH,
+        recColW,
+        blessColW,
+        mainGap,
+        subGap,
+        blessStepDown,
+        totalGroupW,
+        totalGroupH,
+        allowedRight,
+        minContourX,
+      };
+    };
+
+    // Binary search for exact maximum k in [0.28, 1.0] that clears the scanned tree contour
+    let lo = 0.28;
+    let hi = 1.0;
+    let best = evalAtScale(lo);
+
+    if (evalAtScale(hi).feasible) {
+      best = evalAtScale(hi);
+    } else {
+      for (let iter = 0; iter < 24; iter++) {
+        const mid = (lo + hi) * 0.5;
+        const probe = evalAtScale(mid);
+        if (probe.feasible) {
+          best = probe;
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+    }
+
+    return best;
+  };
+
+  const solvedCandidates = candidateColCounts
+    .map((c) => solveCandidate(c))
+    .filter((res) => res && res.feasible);
+
+  // Pick the layout with highest legibility; give slight tie-break preference to 2 balanced
+  // columns on 11-16 char blessings when its font size is close to or larger than 1 column.
+  let chosen = solvedCandidates[0];
+  for (const cand of solvedCandidates.slice(1)) {
+    const scoreChosen =
+      Math.min(chosen.recFontSize, chosen.blessFontSize) +
+      0.2 * chosen.blessFontSize +
+      (chosen.numBlessCols === 2 && blessingCharsLen >= 11 ? 0.6 * scale : 0);
+    const scoreCand =
+      Math.min(cand.recFontSize, cand.blessFontSize) +
+      0.2 * cand.blessFontSize +
+      (cand.numBlessCols === 2 && blessingCharsLen >= 11 ? 0.6 * scale : 0);
+    if (scoreCand > scoreChosen) {
+      chosen = cand;
+    }
+  }
+
+  // Fallback safeguard (should never trigger, but keeps types airtight)
+  if (!chosen) {
+    chosen = solveCandidate(1);
+  }
+
+  const {
+    numBlessCols,
+    blessingParts,
+    blessingTokenLists,
+    recFontSize,
+    blessFontSize,
+    recMeasure,
+    blessMeasures,
+    recColW,
+    blessColW,
+    mainGap,
+    subGap,
+    blessStepDown,
+    totalGroupW,
+    totalGroupH,
+  } = chosen;
+
+  // Gently lower very short cards (e.g. 2-char name + 9-char blessing) by up to 26*scale px
+  // ONLY while the scanned tree contour still allows full width + extra visual breathing room!
+  const starHeadroom = 22 * scale;
+  let blockStartY = textTop;
+  const maxGentleDrop = Math.min(28 * scale, Math.max(0, textBottomLimit - (textTop + totalGroupH)));
+  if (maxGentleDrop > 2 * scale) {
+    const desiredDrop = Math.min(maxGentleDrop, Math.max(0, (310 * scale - totalGroupH) * 0.22));
+    if (desiredDrop > 1 * scale) {
+      // Check if dropping still leaves full width + contourSafetyGap
+      let tryY = textTop + desiredDrop;
+      for (let step = 0; step < 8; step++) {
+        const minCX = queryMinContourInRange(
+          contour,
+          Math.max(0, tryY - starHeadroom),
+          Math.min(height - 1, tryY + totalGroupH + 4 * scale),
+          stage.x + stage.width
+        );
+        const allowR = Math.min(hardForbiddenRight, minCX - contourSafetyGap);
+        if (textLeft + totalGroupW <= allowR) {
+          blockStartY = tryY;
+          break;
+        }
+        tryY = textTop + (tryY - textTop) * 0.6;
+      }
+    }
+  }
+
+  // Final authoritative contour check at blockStartY
+  const finalMinContourX = queryMinContourInRange(
+    contour,
+    Math.max(0, blockStartY - starHeadroom),
+    Math.min(height - 1, blockStartY + totalGroupH + 4 * scale),
+    stage.x + stage.width
+  );
+  const finalAllowedRight = Math.min(hardForbiddenRight, finalMinContourX - contourSafetyGap);
 
   const textZone = {
     left: textLeft,
-    right: textRight,
+    right: Math.max(textLeft + totalGroupW, Math.floor(finalAllowedRight)),
     top: textTop,
-    bottom: textBottom,
-    width: Math.max(80 * scale, textRight - textLeft),
-    height: Math.max(240 * scale, textBottom - textTop),
+    bottom: Math.max(textTop + totalGroupH, Math.min(textBottomLimit, Math.ceil(blockStartY + totalGroupH + 6 * scale))),
+    width: Math.max(totalGroupW, Math.floor(finalAllowedRight) - textLeft),
+    height: Math.max(totalGroupH, textBottomLimit - textTop),
   };
 
-  // ---- 4. Vertical Text Columns Inside textZone ----
-  const blessingParts = splitBlessingColumns(safeBlessing);
-  const numBlessCols = blessingParts.length;
-
-  const recipientTokens = tokenizeVerticalText(safeName, { isRecipient: true });
-  const blessingTokenLists = blessingParts.map((part, idx) => {
-    const tks = tokenizeVerticalText(part, { isRecipient: false });
-    if (idx === 0) {
-      tks.unshift({ type: 'rotated-punct', text: '', display: '「', isLatin: false, isDecorQuote: true });
-    }
-    if (idx === blessingParts.length - 1) {
-      tks.push({ type: 'rotated-punct', text: '', display: '」', isLatin: false, isDecorQuote: true });
-    }
-    return tks;
-  });
-
-  let recFontSize = (numBlessCols === 1 ? 24.0 : 21.6) * scale;
-  let blessFontSize = (numBlessCols === 1 ? 18.6 : 16.2) * scale;
-
-  const colTopMargin = 10 * scale;
-  const colBottomMargin = 8 * scale;
-  const maxColH = Math.max(180 * scale, textZone.height - colTopMargin - colBottomMargin);
-
-  let recMeasure = measureColumnTokens(recipientTokens, recFontSize, measureLatinWidth);
-  if (recMeasure.total > maxColH) {
-    recFontSize = recFontSize * (maxColH / recMeasure.total) * 0.96;
-    recMeasure = measureColumnTokens(recipientTokens, recFontSize, measureLatinWidth);
-  }
-
-  const desiredBlessStepDown = 24 * scale;
-  let blessStepDown = desiredBlessStepDown;
-  let blessMeasures = blessingTokenLists.map((tks) =>
-    measureColumnTokens(tks, blessFontSize, measureLatinWidth)
+  // Position horizontally with balanced margin from both left screen edge and tree silhouette
+  const extraH = Math.max(0, finalAllowedRight - textLeft - totalGroupW);
+  const preferredShift = order === 'rtl' ? 0.34 : 0.28;
+  const groupLeft = textLeft + extraH * preferredShift;
+  const clampedGroupLeft = Math.max(
+    textLeft,
+    Math.min(finalAllowedRight - totalGroupW, groupLeft)
   );
-  let maxBlessH = Math.max(...blessMeasures.map((m) => m.total));
-
-  if (maxBlessH + blessStepDown > maxColH) {
-    blessStepDown = Math.max(0, maxColH - maxBlessH);
-  }
-  if (maxBlessH > maxColH) {
-    blessFontSize = blessFontSize * (maxColH / maxBlessH) * 0.96;
-    blessMeasures = blessingTokenLists.map((tks) =>
-      measureColumnTokens(tks, blessFontSize, measureLatinWidth)
-    );
-    maxBlessH = Math.max(...blessMeasures.map((m) => m.total));
-    blessStepDown = Math.max(0, Math.min(desiredBlessStepDown, maxColH - maxBlessH));
-  }
-
-  let recColW = Math.max(recFontSize * 1.22, 23 * scale);
-  let blessColW = Math.max(blessFontSize * 1.2, 17.5 * scale);
-  let mainGap = (numBlessCols === 1 ? 13 : 9.5) * scale;
-  let subGap = 7.5 * scale;
-
-  const computeTotalW = () =>
-    recColW + mainGap + numBlessCols * blessColW + Math.max(0, numBlessCols - 1) * subGap;
-
-  const maxAllowedGroupW = textZone.width - 2 * scale;
-  let totalGroupW = computeTotalW();
-  if (totalGroupW > maxAllowedGroupW) {
-    const ratio = maxAllowedGroupW / totalGroupW;
-    recFontSize *= ratio;
-    blessFontSize *= ratio;
-    recColW *= ratio;
-    blessColW *= ratio;
-    mainGap *= ratio;
-    subGap *= ratio;
-    recMeasure = measureColumnTokens(recipientTokens, recFontSize, measureLatinWidth);
-    blessMeasures = blessingTokenLists.map((tks) =>
-      measureColumnTokens(tks, blessFontSize, measureLatinWidth)
-    );
-    maxBlessH = Math.max(...blessMeasures.map((m) => m.total));
-    totalGroupW = computeTotalW();
-  }
-
-  // Anchor slightly higher in the upper-left dark sky beside the tree spire (22% top weight)
-  // so most glyphs rest over calm nocturnal sky and only the graceful tail meets outer left boughs.
-  const blockContentH = Math.max(recMeasure.total, blessStepDown + maxBlessH);
-  const extraV = Math.max(0, maxColH - blockContentH);
-  const blockStartY = textZone.top + colTopMargin + extraV * 0.22;
-
-  const extraH = Math.max(0, textZone.width - totalGroupW);
-  const groupLeft =
-    order === 'rtl'
-      ? textZone.left + extraH * 0.36
-      : textZone.left + extraH * 0.28;
-  const clampedGroupLeft = Math.max(textZone.left, Math.min(textZone.right - totalGroupW, groupLeft));
 
   const columns = [];
   if (order === 'rtl') {
@@ -565,12 +858,14 @@ export function computeCardLayout({
     }
   }
 
-  // Clearance from textBox to the nearest forbidden subject zone
+  // Clearance from textBox to the nearest forbidden subject zone & scanned tree contour
+  const contourClearancePx = Number((finalMinContourX - textBox.right).toFixed(2));
   const subjectClearance = {
     topperX: forbiddenZones.topper.left - textBox.right,
     trunkAxisX: forbiddenZones.trunkAxis.left - textBox.right,
     giftBaseX: forbiddenZones.giftBase.left - textBox.right,
     giftBaseY: forbiddenZones.giftBase.top - textBox.bottom,
+    treeContourX: contourClearancePx,
   };
 
   return {
@@ -579,22 +874,20 @@ export function computeCardLayout({
     height,
     scale,
     order,
-    stage: { x: stageX, y: stageY, width: stageW, height: stageH },
+    stage,
     leftMargin,
     rightMargin,
     minSubjectGap,
+    contourSafetyGap,
+    contourClearancePx,
+    treeContourMinXInTextRows: Number(finalMinContourX.toFixed(2)),
+    usedPixelContour: Boolean(treeLeftContour && treeLeftContour.length === height),
     textZone,
     treeZone,
-    treeLayout: {
-      cx: treeCx,
-      apexY,
-      treeH,
-      maxW,
-      maxHalfW,
-    },
+    treeLayout,
     treeBox,
-    treeWidthRatio,
-    treeCenterOffsetRatio,
+    treeWidthRatio: geo.treeWidthRatio,
+    treeCenterOffsetRatio: geo.treeCenterOffsetRatio,
     forbiddenZones,
     subjectClearance,
     textBox,
@@ -604,61 +897,6 @@ export function computeCardLayout({
     blessingFontSize: blessFontSize,
     blessingColumnCount: numBlessCols,
   };
-}
-
-/**
- * Draw a soft, multi-layered feathered twilight scrim strictly behind the vertical text region.
- *
- * - On live #tree-canvas (transparent backdrop): uses `source-atop` so transparent sky pixels
- *   remain untouched while any glowing tree boughs passing behind the text are smoothly dimmed
- *   by ~81% toward `palette.bgBottom`, guaranteeing per-glyph WCAG 2.1 contrast >= 4.5:1 even
- *   over peak neon highlights without leaving any hard rectangular cutout.
- * - On 1080x1920 opaque poster canvas: uses `source-over` to softly dim both boughs and stars
- *   behind the calligraphy identically.
- */
-export function drawTextReadabilityScrim(ctx, layout, palette, { mode = 'live' } = {}) {
-  const { textBox, scale, forbiddenZones } = layout;
-  const bgRgb = hexToRgb(palette.bgBottom || '#050309') || [5, 3, 9];
-  const [br, bg, bb] = bgRgb;
-
-  // Never let the outer feather encroach into the central trunk axis
-  const maxFeatherRight = Math.min(
-    forbiddenZones.trunkAxis.left - 4 * scale,
-    forbiddenZones.topper.left - 4 * scale
-  );
-
-  // 7 nested soft-feathered rounded capsules:
-  // Cumulative opacity inside textBox = 1 - prod(1 - a_k) ≈ 0.825 (~82.5% dim),
-  // tapering organically to 0% outward over ~28*scale px with zero visible edges.
-  const layers = [
-    { padX: 24 * scale, padY: 28 * scale, alpha: 0.11 },
-    { padX: 19 * scale, padY: 22 * scale, alpha: 0.14 },
-    { padX: 14 * scale, padY: 17 * scale, alpha: 0.18 },
-    { padX: 10 * scale, padY: 13 * scale, alpha: 0.22 },
-    { padX: 6.5 * scale, padY: 9 * scale, alpha: 0.26 },
-    { padX: 3.5 * scale, padY: 5.5 * scale, alpha: 0.30 },
-    { padX: 1.5 * scale, padY: 3 * scale, alpha: 0.34 },
-  ];
-
-  ctx.save();
-  ctx.globalCompositeOperation = mode === 'live' ? 'source-atop' : 'source-over';
-
-  for (const layer of layers) {
-    const left = Math.max(0, textBox.left - layer.padX);
-    const right = Math.min(maxFeatherRight, textBox.right + layer.padX);
-    const top = Math.max(0, textBox.top - layer.padY - 12 * scale);
-    const bottom = Math.min(layout.height, textBox.bottom + layer.padY);
-    const w = Math.max(4, right - left);
-    const h = Math.max(4, bottom - top);
-    const radius = Math.min(w * 0.45, 22 * scale + layer.padX * 0.6);
-
-    ctx.fillStyle = `rgba(${br}, ${bg}, ${bb}, ${layer.alpha})`;
-    ctx.beginPath();
-    ctx.roundRect(left, top, w, h, radius);
-    ctx.fill();
-  }
-
-  ctx.restore();
 }
 
 /**
@@ -679,7 +917,7 @@ export function drawVerticalTextOnCanvas(ctx, layout, card, palette) {
   const recCol = layout.columns.find((c) => c.role === 'recipient');
   if (recCol) {
     ctx.save();
-    const starY = recCol.y - 24 * layout.scale;
+    const starY = recCol.y - 20 * layout.scale;
     ctx.fillStyle = palette.uiAccent;
     ctx.globalAlpha = 0.9;
     ctx.font = `400 ${Math.round(13 * layout.scale)}px "PingFang SC", sans-serif`;
@@ -850,7 +1088,7 @@ export function renderVerticalTextToDom(containerEl, layout, card) {
     star.setAttribute('aria-hidden', 'true');
     star.textContent = '✦';
     star.style.left = `${(recipientCol.cx - originX).toFixed(2)}px`;
-    star.style.top = `${(recipientCol.y - originY - 22 * layout.scale).toFixed(2)}px`;
+    star.style.top = `${(recipientCol.y - originY - 20 * layout.scale).toFixed(2)}px`;
     star.style.fontSize = `${Math.max(10, Math.round(12 * layout.scale))}px`;
     containerEl.appendChild(star);
 

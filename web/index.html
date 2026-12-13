@@ -156,9 +156,9 @@
           <!-- Blessing Input -->
           <div class="field-group">
             <div class="field-label-row">
-              <label for="input-blessing" class="field-label">圣诞祝福语 <span class="optional-tag">选填</span></label>
+              <label for="input-blessing" class="field-label">圣诞祝福语 <span class="optional-tag">选填 · ≤16字</span></label>
               <div class="blessing-tools">
-                <span id="blessing-count" class="char-count" aria-live="polite">0/40</span>
+                <span id="blessing-count" class="char-count" aria-live="polite">0/16</span>
                 <button type="button" id="btn-inspire" class="mini-pill-btn" aria-label="随机填入一句祝福灵感">
                   换一句
                 </button>
@@ -169,9 +169,10 @@
               name="blessing"
               class="text-input text-area"
               rows="2"
-              maxlength="40"
-              placeholder="写一句想对 TA 说的话（留空将自动附赠一句）"
+              maxlength="16"
+              placeholder="写一句简短祝福（≤16字，留空将自动附赠）"
             ></textarea>
+            <p id="blessing-hint" class="field-hint" role="status" aria-live="polite" hidden></p>
           </div>
 
           <button type="submit" id="btn-generate" class="primary-cta">
