@@ -77,6 +77,17 @@
             </div>
           </div>
 
+          <!-- Vertical Column Order Picker -->
+          <div class="field-group">
+            <div class="field-label-row">
+              <span class="field-label">左侧竖排列序</span>
+              <span id="order-caption" class="palette-caption">传统竖排（右→左）</span>
+            </div>
+            <div id="order-grid" class="order-grid" role="radiogroup" aria-label="选择竖排列次序">
+              <!-- Populated deterministically by app.js -->
+            </div>
+          </div>
+
           <!-- Blessing Input -->
           <div class="field-group">
             <div class="field-label-row">
@@ -182,8 +193,11 @@
 
     <!-- ==================== STATE 3: LUMINOUS TREE ==================== -->
     <section id="view-tree" class="view view-tree" aria-label="专属圣诞树贺卡" hidden>
-      <!-- Deterministic procedural tree canvas -->
+      <!-- Deterministic procedural tree canvas (right-shifted for left vertical calligraphy) -->
       <canvas id="tree-canvas" class="tree-canvas" aria-label="为你生成的发光圣诞树"></canvas>
+
+      <!-- Left-side vertical handwritten greeting columns (pixel-aligned with tree canvas) -->
+      <div id="tree-vertical-text" class="tree-vertical-text" aria-label="竖排圣诞祝福"></div>
 
       <div class="tree-overlay">
         <div class="top-nav">
@@ -202,16 +216,8 @@
           </button>
         </div>
 
-        <header class="tree-header">
-          <p class="tree-eyebrow">MERRY CHRISTMAS</p>
-          <h2 id="tree-recipient" class="tree-recipient">To 小星</h2>
-        </header>
-
         <footer class="tree-footer">
-          <div class="blessing-box">
-            <p id="tree-blessing" class="tree-blessing"></p>
-            <p id="tree-meta" class="tree-meta"></p>
-          </div>
+          <p id="tree-meta" class="tree-meta"></p>
 
           <div class="action-bar">
             <button type="button" id="btn-save-png" class="action-btn action-primary">

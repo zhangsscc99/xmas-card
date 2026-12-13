@@ -28,6 +28,12 @@ import {
   encodeCardToSearch,
   parseCardFromSearch,
 } from './url-state.js';
+import {
+  COLUMN_ORDERS,
+  DEFAULT_COLUMN_ORDER,
+  normalizeColumnOrder,
+  renderVerticalTextToDom,
+} from './vertical-layout.js';
 
 const DRAFT_KEY = 'xmas-card-compose-draft-v1';
 
@@ -48,6 +54,8 @@ const paletteCaption = document.getElementById('palette-caption');
 const fontGrid = document.getElementById('font-grid');
 const fontCaption = document.getElementById('font-caption');
 const fontPreviewText = document.getElementById('font-preview-text');
+const orderGrid = document.getElementById('order-grid');
+const orderCaption = document.getElementById('order-caption');
 const btnInspire = document.getElementById('btn-inspire');
 
 const envelopeCard = document.getElementById('envelope-card');
@@ -56,8 +64,7 @@ const btnEnvEdit = document.getElementById('btn-env-edit');
 const btnEnvShare = document.getElementById('btn-env-share');
 
 const treeCanvas = document.getElementById('tree-canvas');
-const treeRecipient = document.getElementById('tree-recipient');
-const treeBlessing = document.getElementById('tree-blessing');
+const treeVerticalText = document.getElementById('tree-vertical-text');
 const treeMeta = document.getElementById('tree-meta');
 const btnTreeEnvelope = document.getElementById('btn-tree-envelope');
 const btnTreeNew = document.getElementById('btn-tree-new');
@@ -78,6 +85,7 @@ const ambientCanvas = document.getElementById('ambient-canvas');
 const sky = new AmbientSky(ambientCanvas);
 let selectedPaletteChoice = DEFAULT_PALETTE_ID;
 let selectedFontChoice = DEFAULT_FONT_ID;
+let selectedOrderChoice = DEFAULT_COLUMN_ORDER;
 let currentCard = null;
 let currentModel = null;
 let inspireIdx = 0;
@@ -170,6 +178,7 @@ function saveDraftSafe() {
         blessing: inputBlessing.value,
         paletteChoice: selectedPaletteChoice,
         fontChoice: selectedFontChoice,
+        orderChoice: selectedOrderChoice,
       })
     );
   } catch {
@@ -193,6 +202,9 @@ function loadDraftSafe() {
     }
     if (typeof parsed.fontChoice === 'string') {
       selectFontChoice(parsed.fontChoice);
+    }
+    if (typeof parsed.orderChoice === 'string') {
+      selectOrderChoice(parsed.orderChoice);
     }
   } catch {
     // Ignore malformed draft
@@ -273,12 +285,14 @@ function buildFontButtons() {
       id: f.id,
       name: f.name,
       tag: f.tag,
+      isHandwrite: Boolean(f.isHandwrite),
       isRandom: false,
     })),
     {
       id: 'random',
       name: '✦ 随机字体',
       tag: '生成时随机揭晓',
+      isHandwrite: false,
       isRandom: true,
     },
   ];
@@ -286,7 +300,11 @@ function buildFontButtons() {
   for (const opt of options) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = opt.isRandom ? 'font-btn is-random' : 'font-btn';
+    btn.className = opt.isRandom
+      ? 'font-btn is-random'
+      : opt.isHandwrite
+        ? 'font-btn is-handwrite'
+        : 'font-btn';
     btn.dataset.fontChoice = opt.id;
     btn.setAttribute('role', 'radio');
     btn.setAttribute('aria-checked', 'false');
@@ -333,6 +351,65 @@ function selectFontChoice(choice, { loadFont = true } = {}) {
   }
 }
 
+function buildOrderButtons() {
+  if (!orderGrid) return;
+  orderGrid.innerHTML = '';
+  const subLabels = {
+    rtl: 'To 名靠树 · 祝福向左',
+    ltr: 'To 名居左 · 祝福靠树',
+  };
+
+  for (const opt of COLUMN_ORDERS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'order-btn';
+    btn.dataset.orderChoice = opt.id;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', 'false');
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'order-btn-name';
+    nameSpan.textContent = opt.name;
+
+    const subSpan = document.createElement('span');
+    subSpan.className = 'order-btn-sub';
+    subSpan.textContent = subLabels[opt.id] || opt.shortName;
+
+    btn.append(nameSpan, subSpan);
+    btn.addEventListener('click', () => {
+      selectOrderChoice(opt.id);
+      saveDraftSafe();
+    });
+    orderGrid.appendChild(btn);
+  }
+}
+
+function selectOrderChoice(choice) {
+  selectedOrderChoice = normalizeColumnOrder(choice);
+  body.dataset.order = selectedOrderChoice;
+
+  if (orderGrid) {
+    const buttons = orderGrid.querySelectorAll('.order-btn');
+    for (const btn of buttons) {
+      const active = btn.dataset.orderChoice === selectedOrderChoice;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    }
+  }
+
+  if (orderCaption) {
+    const info = COLUMN_ORDERS.find((o) => o.id === selectedOrderChoice) || COLUMN_ORDERS[0];
+    orderCaption.textContent = info.name;
+  }
+}
+
+function renderCurrentTree(progress = 1) {
+  if (!currentModel || !currentCard) return null;
+  const layout = renderTreeCanvas(treeCanvas, currentModel, progress);
+  renderVerticalTextToDom(treeVerticalText, layout, currentCard);
+  return layout;
+}
+
 function setViewState(nextState) {
   body.dataset.state = nextState;
   if (nextState !== 'tree') {
@@ -353,6 +430,7 @@ function enterComposeState({ resetUrl = true, prefillFromCurrent = false } = {})
     inputBlessing.value = currentCard.blessing;
     selectPaletteChoice(currentCard.palette);
     selectFontChoice(currentCard.font);
+    selectOrderChoice(currentCard.order);
     updateCharCounts();
     updateFontPreviewText();
   }
@@ -372,6 +450,7 @@ function enterEnvelopeState(card, { syncUrl = true } = {}) {
 
   currentCard = card;
   currentModel = buildTreeModel(card);
+  body.dataset.order = normalizeColumnOrder(card.order);
   applyThemeCss(card.palette);
   applyCardFont(card.font);
 
@@ -399,12 +478,12 @@ function openEnvelopeToTree() {
   envelopeCard.disabled = true;
   envelopeCard.classList.add('is-opening');
 
-  // Populate tree screen typography before reveal
+  // Populate tree screen metadata before reveal
   const palette = getPaletteById(currentCard.palette);
   const font = getFontById(currentCard.font);
-  treeRecipient.textContent = `To ${currentCard.name}`;
-  treeBlessing.textContent = `“${currentCard.blessing}”`;
-  treeMeta.textContent = `✦ ${palette.name} · ${font.name} · 专属圣诞星光树 ✦`;
+  const orderLabel = currentCard.order === 'ltr' ? '竖排左→右' : '竖排右→左';
+  const fontLabel = font.enPartner ? `${font.name} + ${font.enPartner.name}` : font.name;
+  treeMeta.textContent = `✦ ${palette.name} · ${fontLabel} · ${orderLabel} ✦`;
 
   // Ensure the card font is loaded before marking tree ready
   const fontReadyPromise = activeFontPromise;
@@ -418,6 +497,9 @@ function openEnvelopeToTree() {
     envelopeCard.classList.add('is-leaving');
     viewTree.hidden = false;
     viewTree.classList.add('is-visible');
+
+    // Mount vertical handwritten columns aligned to the right-shifted tree canvas
+    renderCurrentTree(0.02);
 
     // Run smooth 60fps reveal animation (0 -> 1 over 700ms) settling on exact progress = 1
     const start = performance.now();
@@ -433,11 +515,12 @@ function openEnvelopeToTree() {
       } else {
         revealRafId = 0;
         // Exact canonical final render at progress = 1.0
-        renderTreeCanvas(treeCanvas, currentModel, 1);
+        renderCurrentTree(1);
         viewEnvelope.hidden = true;
         body.dataset.state = 'tree';
         fontReadyPromise.finally(() => {
           if (body.dataset.state === 'tree') {
+            renderCurrentTree(1);
             body.dataset.treeReady = 'true';
           }
         });
@@ -555,6 +638,7 @@ function bindEvents() {
       blessing: inputBlessing.value,
       paletteChoice: selectedPaletteChoice,
       fontChoice: selectedFontChoice,
+      orderChoice: selectedOrderChoice,
     });
     enterEnvelopeState(card, { syncUrl: true });
   });
@@ -621,13 +705,13 @@ function bindEvents() {
     }
   });
 
-  // Re-render deterministic tree cleanly on viewport resize
+  // Re-render deterministic tree & vertical calligraphy cleanly on viewport resize
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
     if (body.dataset.state === 'tree' && currentModel) {
       clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
-        renderTreeCanvas(treeCanvas, currentModel, 1);
+        renderCurrentTree(1);
       }, 80);
     }
   });
@@ -638,8 +722,10 @@ function bindEvents() {
 function init() {
   buildPaletteButtons();
   buildFontButtons();
+  buildOrderButtons();
   selectPaletteChoice(DEFAULT_PALETTE_ID);
   selectFontChoice(DEFAULT_FONT_ID, { loadFont: false });
+  selectOrderChoice(DEFAULT_COLUMN_ORDER);
   bindEvents();
   sky.start();
 

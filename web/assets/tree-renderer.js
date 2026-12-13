@@ -11,8 +11,26 @@
 import { ensureFontLoaded, getFontById, getFontStack } from './fonts.js';
 import { getPaletteById } from './palettes.js';
 import { createCardPrng, randInt, randRange } from './prng.js';
+import { computeCardLayout, drawVerticalTextOnCanvas } from './vertical-layout.js';
 
 const spriteCache = new Map();
+let measureCtxCache = null;
+
+function createLatinMeasurer(fontId) {
+  if (typeof document === 'undefined') return null;
+  if (!measureCtxCache) {
+    const c = document.createElement('canvas');
+    measureCtxCache = c.getContext('2d');
+  }
+  const font = getFontById(fontId);
+  const enStack = font.enPartner
+    ? `"${font.enPartner.family}", "${font.family}", ${font.fallback}`
+    : getFontStack(font.id);
+  return (text, fontSize) => {
+    measureCtxCache.font = `400 ${(fontSize * 0.94).toFixed(2)}px ${enStack}`;
+    return measureCtxCache.measureText(text).width;
+  };
+}
 
 function rgbStr(rgb, alpha = 1) {
   return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
@@ -568,26 +586,24 @@ export function renderTreeToContext(ctx, model, layout, progress = 1) {
   const p = Math.max(0, Math.min(1, progress));
 
   const { cx, apexY, treeH } = layout;
-  const maxW = treeH * model.aspect * 0.5;
+  const maxW = typeof layout.maxW === 'number' ? layout.maxW : treeH * model.aspect * 0.5;
+  const maxHalfW = typeof layout.maxHalfW === 'number' ? layout.maxHalfW : maxW * 1.65;
   const baseY = apexY + treeH;
 
-  // 1. Soft vertical atmospheric aura behind the tree
+  // 1. Soft vertical atmospheric aura behind the tree (clamped strictly inside treeZone, zero hard edge)
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const auraGrad = ctx.createRadialGradient(
-    cx,
-    apexY + treeH * 0.56,
-    treeH * 0.04,
-    cx,
-    apexY + treeH * 0.56,
-    treeH * 0.62
-  );
-  auraGrad.addColorStop(0, rgbStr(palette.foliageDeep, 0.32 * p));
-  auraGrad.addColorStop(0.55, rgbStr(palette.foliageDeep, 0.12 * p));
+  const auraRx = Math.min(maxW * 1.18, maxHalfW * 0.96);
+  const auraRy = treeH * 0.58;
+  ctx.translate(cx, apexY + treeH * 0.56);
+  ctx.scale(auraRx, auraRy);
+  const auraGrad = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+  auraGrad.addColorStop(0, rgbStr(palette.foliageDeep, 0.34 * p));
+  auraGrad.addColorStop(0.52, rgbStr(palette.foliageDeep, 0.12 * p));
   auraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = auraGrad;
   ctx.beginPath();
-  ctx.ellipse(cx, apexY + treeH * 0.56, maxW * 1.65, treeH * 0.62, 0, 0, Math.PI * 2);
+  ctx.arc(0, 0, 1, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
@@ -723,10 +739,13 @@ export function renderTreeToContext(ctx, model, layout, progress = 1) {
   // 9. Ethereal outer stardust halo + wishing orbs + crisp 4-point diamond flares
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
+  const maxHaloX = Math.min(maxW * 1.12, maxHalfW * 0.94);
   for (const d of model.haloDots) {
     const localP = Math.min(1, Math.max(0, (p - d.revealAt * 0.45) / 0.5));
     if (localP <= 0.01) continue;
-    const px = cx + d.x * maxW;
+    const rawOffsetX = d.x * maxW;
+    const clampedOffsetX = Math.max(-maxHaloX, Math.min(maxHaloX, rawOffsetX));
+    const px = cx + clampedOffsetX;
     const py = apexY + d.y * treeH;
     const sz = d.size * treeH;
     ctx.globalAlpha = d.alpha * localP;
@@ -800,6 +819,8 @@ export function renderTreeToContext(ctx, model, layout, progress = 1) {
 /**
  * Render the tree onto the live viewport canvas (transparent sky so the nocturnal backdrop
  * shines through and non-empty canvas pixel ratio directly reflects the glowing tree).
+ * Shifts the tree rightward to reserve a dedicated left blank space for vertical handwritten text.
+ * Returns the exact computed card layout so DOM typography stays pixel-aligned with the tree.
  */
 export function renderTreeCanvas(canvas, model, progress = 1) {
   const rect = canvas.getBoundingClientRect();
@@ -818,38 +839,26 @@ export function renderTreeCanvas(canvas, model, progress = 1) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
 
-  // Fit tree generously between top header (To <name>) and lower blessing/action bar with clear separation
-  const topReserved = Math.max(168, cssH * 0.215);
-  const bottomReserved = Math.max(185, cssH * 0.225);
-  const availableH = Math.max(260, cssH - topReserved - bottomReserved);
-  const treeH = Math.min(availableH, cssW * 1.08);
-  const apexY = topReserved + Math.max(12, (availableH - treeH) * 0.35);
-  const cx = cssW / 2;
+  const layout = computeCardLayout({
+    width: cssW,
+    height: cssH,
+    card: model.card,
+    modelAspect: model.aspect,
+    mode: 'live',
+    measureLatinWidth: createLatinMeasurer(model.card.font),
+  });
 
-  renderTreeToContext(ctx, model, { cx, apexY, treeH }, progress);
-}
-
-function wrapTextLines(ctx, text, maxWidth) {
-  const chars = Array.from(text);
-  const lines = [];
-  let current = '';
-  for (const ch of chars) {
-    const next = current + ch;
-    if (ctx.measureText(next).width > maxWidth && current.length > 0) {
-      lines.push(current);
-      current = ch;
-    } else {
-      current = next;
-    }
+  renderTreeToContext(ctx, model, layout.treeLayout, progress);
+  if (typeof window !== 'undefined') {
+    window.__XMAS_LAYOUT__ = layout;
   }
-  if (current) lines.push(current);
-  return lines;
+  return layout;
 }
 
 /**
- * Export a full 1080x1920 high-resolution PNG poster (tree + recipient name + blessing)
- * ready for saving to Photos or sharing to WeChat Moments.
- * Guarantees the selected card font is loaded before painting typography onto canvas.
+ * Export a full 1080x1920 high-resolution PNG poster (right-shifted tree + left vertical
+ * handwritten To <name> & blessing) ready for saving to Photos or sharing to WeChat Moments.
+ * Guarantees the selected Chinese & English partner fonts are loaded before painting onto canvas.
  */
 export async function exportPosterPngBlob(model) {
   const { palette, card } = model;
@@ -863,6 +872,15 @@ export async function exportPosterPngBlob(model) {
   canvas.height = H;
   const ctx = canvas.getContext('2d');
 
+  const layout = computeCardLayout({
+    width: W,
+    height: H,
+    card,
+    modelAspect: model.aspect,
+    mode: 'poster',
+    measureLatinWidth: createLatinMeasurer(cardFont.id),
+  });
+
   const bgPrng = createCardPrng({ ...card, seed: `${card.seed}|poster-sky` });
 
   // 1. Deep nocturnal gradient backdrop
@@ -873,8 +891,15 @@ export async function exportPosterPngBlob(model) {
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle ambient nebula wash behind the tree
-  const neb = ctx.createRadialGradient(W * 0.5, H * 0.48, 40, W * 0.5, H * 0.48, 660);
+  // Subtle ambient nebula wash centered softly behind the right-shifted tree
+  const neb = ctx.createRadialGradient(
+    layout.treeLayout.cx,
+    H * 0.48,
+    40,
+    layout.treeLayout.cx,
+    H * 0.48,
+    620
+  );
   neb.addColorStop(0, rgbStr(palette.foliageDeep, 0.28));
   neb.addColorStop(0.6, rgbStr(palette.foliageDeep, 0.08));
   neb.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -889,14 +914,14 @@ export async function exportPosterPngBlob(model) {
     const sx = bgPrng() * W;
     const sy = bgPrng() * H;
     const sr = randRange(bgPrng, 1.2, 6.2);
-    ctx.globalAlpha = randRange(bgPrng, 0.12, 0.65);
+    ctx.globalAlpha = randRange(bgPrng, 0.12, 0.62);
     const sp = i % 5 === 0 ? sprites.tip : sprites.white;
     ctx.drawImage(sp, sx - sr, sy - sr, sr * 2, sr * 2);
   }
-  // One delicate shooting star in upper sky
-  const ssX = randRange(bgPrng, W * 0.68, W * 0.88);
-  const ssY = randRange(bgPrng, H * 0.14, H * 0.24);
-  const ssGrad = ctx.createLinearGradient(ssX, ssY, ssX - 150, ssY + 75);
+  // One delicate shooting star in upper-right sky
+  const ssX = randRange(bgPrng, W * 0.72, W * 0.9);
+  const ssY = randRange(bgPrng, H * 0.12, H * 0.21);
+  const ssGrad = ctx.createLinearGradient(ssX, ssY, ssX - 140, ssY + 70);
   ssGrad.addColorStop(0, 'rgba(255,255,255,0.85)');
   ssGrad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.strokeStyle = ssGrad;
@@ -904,7 +929,7 @@ export async function exportPosterPngBlob(model) {
   ctx.globalAlpha = 0.72;
   ctx.beginPath();
   ctx.moveTo(ssX, ssY);
-  ctx.lineTo(ssX - 150, ssY + 75);
+  ctx.lineTo(ssX - 140, ssY + 70);
   ctx.stroke();
   ctx.restore();
 
@@ -918,61 +943,36 @@ export async function exportPosterPngBlob(model) {
   ctx.strokeRect(60, 60, W - 120, H - 120);
   ctx.restore();
 
-  // 4. Top header typography (uses selected card font)
-  const cardFontStack = getFontStack(cardFont.id);
+  // 4. Top subtle holiday eyebrow
   const sansFont = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif';
-
   ctx.save();
   ctx.textAlign = 'center';
-  ctx.fillStyle = rgbStr(palette.foliageTip, 0.74);
-  ctx.font = `500 24px ${sansFont}`;
+  ctx.fillStyle = rgbStr(palette.foliageTip, 0.72);
+  ctx.font = `500 22px ${sansFont}`;
   ctx.fillText('M E R R Y   C H R I S T M A S', W / 2, 134);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = palette.aura;
-  ctx.shadowBlur = 22;
-  ctx.font = `400 58px ${cardFontStack}`;
-  ctx.fillText(`To ${card.name}`, W / 2, 214);
   ctx.restore();
 
-  // 5. Render the exact deterministic procedural Christmas tree in full glory
-  renderTreeToContext(ctx, model, { cx: W / 2, apexY: 365, treeH: 1030 }, 1);
+  // 5. Render the right-shifted procedural Christmas tree in full glory
+  renderTreeToContext(ctx, model, layout.treeLayout, 1);
 
-  // 6. Lower blessing typography block (uses selected card font)
+  // 6. Render the left-side vertical handwritten columns (To <name> + blessing)
+  drawVerticalTextOnCanvas(ctx, layout, card, palette);
+
+  // 7. Subtle editorial footer metadata
+  const orderLabel = layout.order === 'ltr' ? '竖排左→右' : '竖排右→左';
+  const fontLabel = cardFont.enPartner
+    ? `${cardFont.name} + ${cardFont.enPartner.name}`
+    : cardFont.name;
   ctx.save();
   ctx.textAlign = 'center';
-
-  // Decorative hairline divider with tiny star
-  const divY = 1522;
-  const divGrad = ctx.createLinearGradient(W * 0.22, divY, W * 0.78, divY);
-  divGrad.addColorStop(0, 'rgba(255,255,255,0)');
-  divGrad.addColorStop(0.5, rgbStr(palette.foliageTip, 0.55));
-  divGrad.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.strokeStyle = divGrad;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(W * 0.22, divY);
-  ctx.lineTo(W * 0.78, divY);
-  ctx.stroke();
-
-  // Wrapped blessing lines
-  ctx.font = `400 40px ${cardFontStack}`;
-  const lines = wrapTextLines(ctx, `“${card.blessing}”`, W - 210);
-  ctx.fillStyle = 'rgba(255, 250, 255, 0.94)';
-  ctx.shadowColor = rgbStr(palette.foliageMid, 0.45);
-  ctx.shadowBlur = 12;
-  const lineHeight = 62;
-  const startY = 1602 - ((lines.length - 1) * lineHeight) * 0.2;
-  lines.forEach((line, idx) => {
-    ctx.fillText(line, W / 2, startY + idx * lineHeight);
-  });
-
-  // Subtle footer metadata
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = rgbStr(palette.foliageTip, 0.52);
-  ctx.font = `400 22px ${sansFont}`;
-  ctx.fillText(`✦  ${palette.name}  ·  ${cardFont.name}  ·  专属圣诞星光贺卡  ✦`, W / 2, 1812);
+  ctx.fillStyle = rgbStr(palette.foliageTip, 0.54);
+  ctx.font = `400 21px ${sansFont}`;
+  ctx.fillText(`✦  ${palette.name}  ·  ${fontLabel}  ·  ${orderLabel}  ✦`, W / 2, 1812);
   ctx.restore();
+
+  if (typeof window !== 'undefined') {
+    window.__XMAS_POSTER_LAYOUT__ = layout;
+  }
 
   return new Promise((resolve, reject) => {
     canvas.toBlob(
