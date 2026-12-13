@@ -1,5 +1,5 @@
 // Feed 封面场景（独立文件，遵循 container.md Feed 规范）：
-//   - 展示深色星空下的发光圣诞信封封面，一眼看懂「信封里藏着圣诞树」
+//   - 展示深色星空下的缎面蝴蝶结丝带圣诞信封封面，一眼看懂「信封里藏着圣诞树」
 //   - 仅支持独立单击：点信封切换预览配色并触发星光波纹反馈，禁止双击/连击/拖动/滑动/长按
 //   - 无业务弹窗、Toast、二级面板；不自绘与平台主按钮竞争的「进入详情」按钮
 //   - 全部核心文字与可点热区位于 app.box 安全区内，命中区 >= 88×88
@@ -180,7 +180,6 @@ export function createScene() {
       const ly = layout();
       const focalY = ly ? ly.envelope.y + ly.envelope.h * 0.45 : app.H * 0.44;
 
-      // 全屏深色星空夜幕与主题光晕
       drawNightSky(
         ctx,
         app.canvas,
@@ -198,7 +197,6 @@ export function createScene() {
       const font = app.font;
       const { cx, width, k, envelope, titleY, subTitleY, badgeY, dotsY } = ly;
 
-      // 顶部标题与副标题（均在 app.box 内）
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -212,14 +210,12 @@ export function createScene() {
       ctx.fillText('把发光圣诞树藏进信封里', cx, subTitleY, width);
       ctx.restore();
 
-      // 信封背后隐约浮现的发光树尖星芒装饰（呼应「信封藏树」）
       const topStarX = envelope.x + envelope.w / 2;
       const topStarY = envelope.y - 26 + Math.sin(time * 2.2) * 5;
       drawStar4(ctx, topStarX, topStarY, 13, sel.palette.secondary, 0.72 + 0.25 * Math.sin(time * 3));
       drawStar4(ctx, topStarX - 58, envelope.y - 10, 7, '#ffffff', 0.55 + 0.3 * Math.cos(time * 2.6));
       drawStar4(ctx, topStarX + 62, envelope.y - 12, 8, sel.palette.primary, 0.6 + 0.3 * Math.sin(time * 2.4 + 1));
 
-      // 单击切换配色时的星光波纹
       for (let i = 0; i < ripples.length; i++) {
         const rp = ripples[i];
         const prog = Math.min(1, rp.t / RIPPLE_DURATION);
@@ -239,17 +235,15 @@ export function createScene() {
         ctx.restore();
       }
 
-      // 主视觉：发光圣诞信封封面
       const isPressed = Boolean(press && !press.moved);
       drawEnvelope(ctx, font, envelope, sel, time, {
         pressed: isPressed,
         pulse: cardState.feedPulse,
         caption: 'To: ' + sel.name.label,
-        subCaption: '点信封预览配色 · 进详情定制贺卡',
+        subCaption: '点信封切换配色 · 进详情定制贺卡',
       });
 
-      // 当前预览配色铭牌（纯状态提示，不与平台主按钮冲突）
-      const pillW = Math.min(width, 368);
+      const pillW = Math.min(width, 384);
       const pillH = 44;
       ctx.save();
       ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
@@ -272,12 +266,11 @@ export function createScene() {
       ctx.fillText('当前配色：' + sel.palette.label, cx + 10, badgeY, pillW - 56);
       ctx.restore();
 
-      // 6 套配色预览圆点指示器
       const dotGap = 28;
       const startX = cx - ((PALETTES.length - 1) * dotGap) / 2;
       for (let i = 0; i < PALETTES.length; i++) {
         const pal = PALETTES[i];
-        const active = i === cardState.paletteIndex;
+        const active = !cardState.useCustomColor && i === cardState.paletteIndex;
         const dx = startX + i * dotGap;
         ctx.fillStyle = pal.primary;
         ctx.beginPath();

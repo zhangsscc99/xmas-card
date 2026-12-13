@@ -1,0 +1,28 @@
+Bundled Open-Source Handwritten Font Subsets (SIL Open Font License 1.1)
+========================================================================
+
+All bundled handwritten TTF subsets in douyin/fonts/ are derived from
+open-source SIL OFL 1.1 fonts (zero external network links, TTF only):
+
+1. LongCang-Subset.ttf (龙藏手写 / Long Cang)
+   Copyright (c) 2019 The Long Cang Project Authors
+   License: SIL Open Font License, Version 1.1
+
+2. Yozai-Subset.ttf (悠哉手写 / Yozai)
+   Copyright (c) 2020-2024 lxgw (Yozai Font Project Authors)
+   License: SIL Open Font License, Version 1.1
+
+3. MaShanZheng-Subset.ttf (马善政楷书 / Ma Shan Zheng)
+   Copyright (c) 2019 The Ma Shan Zheng Project Authors
+   License: SIL Open Font License, Version 1.1
+
+4. Caveat-Latin.ttf (Caveat)
+   Copyright (c) 2015-2020 The Caveat Project Authors (Impallari Type)
+   License: SIL Open Font License, Version 1.1
+
+5. Sacramento-Latin.ttf (Sacramento)
+   Copyright (c) 2012-2019 Astigmatic (AOETI)
+   License: SIL Open Font License, Version 1.1
+
+Full SIL Open Font License 1.1 text is provided in OFL-NotoSansSC.txt
+in the same directory and applies equally to all Font Software listed above.

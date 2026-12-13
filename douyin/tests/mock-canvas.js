@@ -158,6 +158,25 @@ export function createMockCanvas(width, height) {
     setTransform(a, b, c, d, e, f) {
       state.a = a; state.b = b; state.c = c; state.d = d; state.e = e; state.f = f;
     },
+    translate(txVal, tyVal) {
+      state.e += state.a * txVal + state.c * tyVal;
+      state.f += state.b * txVal + state.d * tyVal;
+    },
+    scale(sx, sy) {
+      state.a *= sx;
+      state.b *= sx;
+      state.c *= sy;
+      state.d *= sy;
+    },
+    rotate(rad) {
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const na = state.a * cos + state.c * sin;
+      const nb = state.b * cos + state.d * sin;
+      const nc = state.c * cos - state.a * sin;
+      const nd = state.d * cos - state.b * sin;
+      state.a = na; state.b = nb; state.c = nc; state.d = nd;
+    },
     fillRect(x, y, w, h) {
       const rgba = parseColor(state.fillStyle);
       const [x0, y0] = tx(x, y);
@@ -252,17 +271,23 @@ export function createMockCanvas(width, height) {
         }
       }
     },
-    // 将每个字符按确定性点阵印记渲染到像素缓冲，使文案变化同样真实体现在像素哈希中
+    // 将每个字符按确定性点阵印记渲染到像素缓冲，使文案、字族与旋转变化均真实体现在像素哈希中
     fillText(str, x, y) {
       const text = String(str);
       if (!text.length) return;
       const rgba = parseColor(state.fillStyle);
       const [px, py] = tx(x, y);
-      const step = Math.max(2, Math.round(4 * Math.abs(state.a)));
+      const scaleMag = Math.max(0.25, Math.hypot(state.a, state.b));
+      const step = Math.max(2, Math.round(4 * scaleMag));
+      let fontSalt = 0;
+      const fStr = String(state.font || '');
+      for (let i = 0; i < fStr.length; i++) {
+        fontSalt = ((fontSalt * 31) + fStr.charCodeAt(i)) & 0xfff;
+      }
       const totalW = text.length * step;
       const startX = state.textAlign === 'center' ? px - totalW / 2 : px;
       for (let i = 0; i < text.length; i++) {
-        const code = text.charCodeAt(i);
+        const code = (text.charCodeAt(i) ^ fontSalt) >>> 0;
         const gx = startX + i * step;
         for (let bit = 0; bit < 6; bit++) {
           if (((code >> (bit * 2)) & 3) !== 0) {

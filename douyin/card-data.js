@@ -1,5 +1,25 @@
-// 随机圣诞树贺卡：预设清单、确定性随机种子、树几何生成与双场景共享状态。
+// 随机圣诞树贺卡：预设清单、自定义主色状态、手写字体与列序、确定性随机种子、树几何生成与双场景共享状态。
 // Feed 与详情页共同导入本模块，切换场景时自动保留当前已选预设与进度。
+
+import {
+  PALETTES,
+  DEFAULT_CUSTOM_HEX,
+  clampNum,
+  wrapHue,
+  hslToRgb,
+  rgbToHsl,
+  rgbToHex,
+  hexToRgb,
+  normalizeCustomHex,
+  makeCustomPaletteId,
+  parseCustomPaletteId,
+  deriveCustomPalette,
+  getPaletteById,
+} from './palettes.js';
+import { HANDWRITE_FONTS, DEFAULT_FONT_ID } from './fonts.js';
+import { DEFAULT_COLUMN_ORDER, MAX_BLESSING_CHARS, normalizeColumnOrder } from './vertical-layout.js';
+
+export { PALETTES, HANDWRITE_FONTS, MAX_BLESSING_CHARS };
 
 export const NAMES = [
   { id: 'xiaoman', label: '小满', sub: '岁岁安澜' },
@@ -10,159 +30,50 @@ export const NAMES = [
   { id: 'zhiyou', label: '挚友', sub: '圣诞快乐' },
 ];
 
-export const PALETTES = [
-  {
-    id: 'neon_pink',
-    label: '霓虹粉雪',
-    tag: '梦幻粉光',
-    sky: ['#080612', '#0d091c', '#130c26', '#1a0f30'],
-    primary: '#ff5fb2',
-    secondary: '#ffc2e2',
-    accent: '#fff0f8',
-    auraRgb: '255, 95, 178',
-    secondaryRgb: '255, 194, 226',
-    envelopeBody: '#2b132b',
-    envelopeFlap: '#3a1839',
-    envelopeLining: '#521e4d',
-    envelopeTrim: '#ff7ec4',
-    sealColor: '#ff3d9a',
-    topper: 'heart',
-  },
-  {
-    id: 'aurora_cyan',
-    label: '极光青蓝',
-    tag: '清透极光',
-    sky: ['#050c18', '#081325', '#0c1c34', '#102442'],
-    primary: '#25f4ee',
-    secondary: '#9efcff',
-    accent: '#ecffff',
-    auraRgb: '37, 244, 238',
-    secondaryRgb: '158, 252, 255',
-    envelopeBody: '#0f2738',
-    envelopeFlap: '#143349',
-    envelopeLining: '#1b4560',
-    envelopeTrim: '#4ff8f3',
-    sealColor: '#00d4cf',
-    topper: 'star',
-  },
-  {
-    id: 'starlight_gold',
-    label: '星耀暖金',
-    tag: '温暖星河',
-    sky: ['#0d0a06', '#151009', '#1e160d', '#281d10'],
-    primary: '#ffbe3b',
-    secondary: '#fff0b3',
-    accent: '#fffbe6',
-    auraRgb: '255, 190, 59',
-    secondaryRgb: '255, 240, 179',
-    envelopeBody: '#302112',
-    envelopeFlap: '#402b16',
-    envelopeLining: '#573a1d',
-    envelopeTrim: '#ffd36b',
-    sealColor: '#f59e0b',
-    topper: 'star',
-  },
-  {
-    id: 'frost_blue',
-    label: '冰晶银蓝',
-    tag: '凛冬霜星',
-    sky: ['#060a1a', '#0a1129', '#101a3b', '#16244f'],
-    primary: '#60a5fa',
-    secondary: '#c7d2fe',
-    accent: '#f0f7ff',
-    auraRgb: '96, 165, 250',
-    secondaryRgb: '199, 210, 254',
-    envelopeBody: '#152042',
-    envelopeFlap: '#1c2b57',
-    envelopeLining: '#263a72',
-    envelopeTrim: '#93c5fd',
-    sealColor: '#4f86f7',
-    topper: 'star',
-  },
-  {
-    id: 'crimson_velvet',
-    label: '绯红暖夜',
-    tag: '圣诞丝绒',
-    sky: ['#14060b', '#1d0911', '#280d17', '#33111d'],
-    primary: '#ff3b6b',
-    secondary: '#ffb4a2',
-    accent: '#fff1ed',
-    auraRgb: '255, 59, 107',
-    secondaryRgb: '255, 180, 162',
-    envelopeBody: '#3b111e',
-    envelopeFlap: '#4d1627',
-    envelopeLining: '#661e34',
-    envelopeTrim: '#ff7096',
-    sealColor: '#e11d48',
-    topper: 'heart',
-  },
-  {
-    id: 'emerald_glow',
-    label: '森屿霓绿',
-    tag: '翡翠冷杉',
-    sky: ['#05120d', '#081b14', '#0c261c', '#113225'],
-    primary: '#34d399',
-    secondary: '#fef08a',
-    accent: '#f0fdf4',
-    auraRgb: '52, 211, 153',
-    secondaryRgb: '254, 240, 138',
-    envelopeBody: '#112e23',
-    envelopeFlap: '#163d2f',
-    envelopeLining: '#1e523f',
-    envelopeTrim: '#6ee7b7',
-    sealColor: '#10b981',
-    topper: 'star',
-  },
-];
-
+// 全部 6 条祝福语均严格 <= 16 字，且 100% 覆盖于 3 款随包手写 TTF 子集中（零缺字/零方框），
+// 其中第 6 条为精确 16 字边界祝福（含数字 2026 与中文标点），用于体验自动拆列与标点竖排效果。
 export const GREETINGS = [
   {
     id: 'peace',
     short: '平安喜乐\n万事胜意',
     compact: '平安喜乐，万事胜意',
-    full: '愿这棵星光树，带给你平安喜乐，万事胜意',
-    wishes: ['平安', '喜乐', '顺意', '安康'],
+    full: '愿这棵星光树，带给你平安喜乐！',
   },
   {
     id: 'stars',
     short: '愿星光伴你\n温暖过冬',
     compact: '愿星光伴你温暖过冬',
-    full: '圣诞的钟声敲响，愿星光伴你温暖过冬',
-    wishes: ['星光', '温暖', '晴朗', '欢喜'],
+    full: '愿星光伴你温暖过冬！',
   },
   {
     id: 'lucky',
     short: '好运常伴\n岁岁如愿',
     compact: '好运常伴，岁岁如愿',
-    full: '枝头挂满许愿星，祝你好运常伴，岁岁如愿',
-    wishes: ['好运', '暴富', '如愿', '惊喜'],
+    full: '满树许愿星，祝你好运常伴！',
   },
   {
     id: 'sparkle',
-    short: '奔赴热爱\n闪闪发光',
-    compact: '奔赴热爱，闪闪发光',
-    full: '新岁将至，愿你奔赴热爱，永远闪闪发光',
-    wishes: ['热爱', '闪耀', '自由', '无畏'],
+    short: '常伴所爱\n闪闪发光',
+    compact: '常伴所爱，闪闪发光',
+    full: '愿你常伴所爱，一直闪闪发光！',
   },
   {
     id: 'sweet',
-    short: '冬天快乐\n永远开心',
-    compact: '冬天快乐，永远开心',
-    full: '把整片星河藏进信封，祝你冬天快乐，永远开心',
-    wishes: ['开心', '甜蜜', '浪漫', '满糖'],
+    short: '冬天快乐\n天天开心',
+    compact: '冬天快乐，天天开心',
+    full: '把星河藏进信封，祝你圣诞快乐！',
   },
   {
     id: 'reunion',
-    short: '岁岁年年\n常伴左右',
-    compact: '岁岁年年，常伴左右',
-    full: '感谢这一年的相遇，愿我们岁岁年年，常伴左右',
-    wishes: ['相伴', '重逢', '温柔', '恒久'],
+    short: '星夜长明\n2026所念如愿',
+    compact: '星夜长明，所念如愿',
+    full: '星夜长明，愿你2026所念如愿！',
   },
 ];
 
-// FNV-1a 32-bit 确定性哈希：任一预设改变都会改变种子
+// FNV-1a 32-bit 确定性哈希：名字、配色（含定制 HEX）、祝福任一改变都会改变种子
 export function deriveSeed(nameId, paletteId, greetingId) {
-  const input = String(nameId) + '|' + String(paletteId) + '|' + String(greetingId) + '|xmas-v1';
+  const input = String(nameId) + '|' + String(paletteId) + '|' + String(greetingId) + '|xmas-v2';
   let hash = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
     hash ^= input.charCodeAt(i);
@@ -191,68 +102,113 @@ export function findById(list, id) {
   return idx >= 0 ? idx : 0;
 }
 
-// 根据三组预设确定性构建完整的程序化圣诞树几何数据
+function coneRadiusAt(v, tierCount, lobeAmp) {
+  const base = 0.025 + 0.975 * Math.pow(v, 0.88);
+  const tierWave = Math.sin(v * tierCount * Math.PI * 2 - Math.PI * 0.45);
+  const scallop = 1 + lobeAmp * (0.55 + 0.45 * tierWave) * (0.28 + 0.72 * v);
+  const skirt = v > 0.86 ? 1 + (v - 0.86) * 0.42 : 1;
+  return base * scallop * skirt;
+}
+
+// 根据名字/配色（支持 6 套预设或定制 custom-xxxxxx）/祝福语确定性构建完整程序化圣诞树几何数据
 export function buildTreeSpec(nameId, paletteId, greetingId) {
   const name = NAMES[findById(NAMES, nameId)];
-  const palette = PALETTES[findById(PALETTES, paletteId)];
+  const palette = getPaletteById(paletteId);
   const greeting = GREETINGS[findById(GREETINGS, greetingId)];
   const seed = deriveSeed(name.id, palette.id, greeting.id);
   const rng = createRng(seed);
 
-  const tierCount = 5 + Math.floor(rng() * 3); // 5..7 层
-  const coneWidthRatio = 0.34 + rng() * 0.08; // 圆锥宽窄比例
-  const sway = (rng() - 0.5) * 0.07; // 轻微优雅倾斜
-  const spiralTurns = 4.1 + rng() * 1.5; // 4.1..5.6 圈螺旋灯带
+  const tierCount = 7 + Math.floor(rng() * 3); // 7..9 层松枝轮廓
+  const lobeAmp = 0.08 + rng() * 0.05;
+  const sway = (rng() - 0.5) * 0.04;
+  const spiralTurns = 4.6 + rng() * 1.4; // 4.6..6.0 圈螺旋灯带
   const spiralDir = rng() < 0.5 ? 1 : -1;
   const spiralPhase = rng() * Math.PI * 2;
   const topperKind = rng() < 0.72 ? palette.topper : (palette.topper === 'heart' ? 'star' : 'heart');
 
-  // 1. 背景闪烁星空（72 颗）
+  // 1. 背景闪烁星空（80 颗）
   const skyStars = [];
-  for (let i = 0; i < 72; i++) {
+  for (let i = 0; i < 80; i++) {
     skyStars.push({
       x: rng(),
       y: rng(),
       size: 1.0 + rng() * 2.2,
       phase: rng() * Math.PI * 2,
       speed: 1.2 + rng() * 2.4,
-      bright: rng() > 0.75,
+      bright: rng() > 0.72,
     });
   }
 
-  // 2. 树体星屑松针粒子（520 颗）
+  // 2. 树体四层层次松针星屑（680 颗，按深暗核 → 深枝 → 亮中层 → 霜白尖分层）
   const foliage = [];
-  const foliageCount = 520;
+  const foliageCount = 680;
   for (let i = 0; i < foliageCount; i++) {
-    // u: 0 (树顶) -> 1 (树底)，平方根分布让底部更丰盈
-    const u = Math.pow(rng(), 0.62);
-    const tierWave = 0.8 + 0.24 * Math.sin(u * tierCount * Math.PI * 2 - Math.PI * 0.5);
-    const radialSpread = Math.pow(rng(), 0.45);
+    let u;
+    if (i < foliageCount * 0.45) {
+      const tierIdx = Math.floor(Math.pow(rng(), 0.65) * tierCount);
+      const center = (tierIdx + 0.64) / tierCount;
+      u = Math.max(0.015, Math.min(0.99, center + (rng() - 0.5) * 0.08));
+    } else {
+      u = Math.pow(rng(), 0.60);
+    }
+    const maxR = coneRadiusAt(u, tierCount, lobeAmp);
     const angle = rng() * Math.PI * 2;
-    const xNorm = Math.cos(angle) * u * coneWidthRatio * tierWave * radialSpread + sway * u * u;
-    const yNorm = u + Math.sin(angle) * 0.024 * u * radialSpread;
+    const radialSpread = rng() < 0.62 ? Math.pow(rng(), 0.32) : Math.pow(rng(), 0.72);
+    const r = maxR * radialSpread;
+    const depth = Math.sin(angle);
+    const xNorm = Math.cos(angle) * r + sway * u * u;
+    const yNorm = u + depth * r * 0.065 + radialSpread * radialSpread * 0.02 * u;
+
+    const toneRoll = rng();
+    const layer =
+      radialSpread < 0.38
+        ? 'core'
+        : toneRoll < 0.28
+          ? 'deep'
+          : toneRoll < 0.72
+            ? 'mid'
+            : toneRoll < 0.90
+              ? 'tip'
+              : 'white';
+
     foliage.push({
       u,
       xNorm,
       yNorm,
-      depth: Math.sin(angle),
-      size: 1.4 + rng() * 3.1 * (0.65 + 0.35 * u),
+      depth,
+      size: (1.6 + rng() * 3.2 * (0.65 + 0.4 * u)) * (radialSpread > 0.78 ? 1.15 : 0.9),
       phase: rng() * Math.PI * 2,
-      speed: 1.8 + rng() * 3.2,
-      tone: rng(), // 用于分配主色/辅色/高光白
+      speed: 1.6 + rng() * 3.0,
+      layer,
     });
   }
 
-  // 3. 连续螺旋霓虹灯带（156 个采样点）
+  // 3. 外圈星尘光晕粒子（90 颗，收敛于 ±1.20*maxW 内）
+  const haloDots = [];
+  for (let i = 0; i < 90; i++) {
+    const u = rng();
+    const baseR = coneRadiusAt(Math.max(0.04, u), tierCount, lobeAmp);
+    const side = rng() < 0.5 ? -1 : 1;
+    const xNorm = Math.max(-1.18, Math.min(1.18, side * baseR * (0.95 + rng() * 0.25)));
+    haloDots.push({
+      xNorm,
+      yNorm: u,
+      size: 1.1 + rng() * 2.1,
+      phase: rng() * Math.PI * 2,
+      speed: 1.4 + rng() * 2.2,
+    });
+  }
+
+  // 4. 连续 3D 螺旋霓虹灯带（180 个采样点）
   const ribbonPoints = [];
-  const ribbonCount = 156;
+  const ribbonCount = 180;
   for (let i = 0; i <= ribbonCount; i++) {
-    const u = i / ribbonCount;
-    const theta = spiralPhase + spiralDir * u * spiralTurns * Math.PI * 2;
-    const radius = (0.025 + Math.pow(u, 0.94) * (coneWidthRatio * 1.04));
-    const xNorm = Math.cos(theta) * radius + sway * u * u;
-    const yNorm = u + Math.sin(theta) * 0.028 * (0.2 + u);
+    const u = 0.015 + (i / ribbonCount) * 0.955;
+    const theta = spiralPhase + spiralDir * (i / ribbonCount) * spiralTurns * Math.PI * 2;
+    const radius = coneRadiusAt(u, tierCount, lobeAmp) * 1.02;
     const depth = Math.sin(theta);
+    const xNorm = Math.cos(theta) * radius + sway * u * u;
+    const yNorm = u + depth * radius * 0.09;
     ribbonPoints.push({
       u,
       xNorm,
@@ -263,52 +219,35 @@ export function buildTreeSpec(nameId, paletteId, greetingId) {
     });
   }
 
-  // 4. 树身闪烁四角星芒（16 颗）
+  // 5. 树身闪烁四角星芒（18 颗）
   const stars = [];
-  for (let i = 0; i < 16; i++) {
-    const u = 0.12 + rng() * 0.82;
+  for (let i = 0; i < 18; i++) {
+    const u = 0.10 + rng() * 0.84;
+    const maxR = coneRadiusAt(u, tierCount, lobeAmp);
     const side = (rng() - 0.5) * 2;
-    const xNorm = side * u * coneWidthRatio * (0.45 + rng() * 0.68) + sway * u * u;
     stars.push({
-      xNorm,
+      xNorm: side * maxR * (0.28 + rng() * 0.68) + sway * u * u,
       yNorm: u,
-      size: 5 + rng() * 7.5,
+      size: 6 + rng() * 9.5,
       phase: rng() * Math.PI * 2,
       speed: 1.6 + rng() * 2.5,
     });
   }
 
-  // 5. 彩光挂球装饰（14 颗）
+  // 6. 彩光挂球装饰（16 颗）
   const ornaments = [];
-  for (let i = 0; i < 14; i++) {
-    const u = 0.18 + (i / 14) * 0.74;
-    const side = (i % 2 === 0 ? 1 : -1) * (0.35 + rng() * 0.55);
+  for (let i = 0; i < 16; i++) {
+    const u = 0.16 + (i / 16) * 0.76;
+    const maxR = coneRadiusAt(u, tierCount, lobeAmp);
+    const side = (i % 2 === 0 ? 1 : -1) * (0.30 + rng() * 0.56);
     ornaments.push({
-      xNorm: side * u * coneWidthRatio + sway * u * u,
-      yNorm: u + (rng() - 0.5) * 0.03,
-      size: 4.2 + rng() * 3.6,
+      xNorm: side * maxR + sway * u * u,
+      yNorm: u + (rng() - 0.5) * 0.025,
+      size: 4.8 + rng() * 4.0,
       phase: rng() * Math.PI * 2,
       highlight: i % 3 === 0,
     });
   }
-
-  // 6. 4 个挂树许愿星词（呼应参考图 ref_2 的四颗许愿星）
-  const wishSlots = [
-    { u: 0.34, side: -0.44 },
-    { u: 0.48, side: 0.46 },
-    { u: 0.67, side: -0.52 },
-    { u: 0.80, side: 0.44 },
-  ];
-  const wishNodes = wishSlots.map(function (slot, i) {
-    const jitterX = (rng() - 0.5) * 0.06;
-    const jitterY = (rng() - 0.5) * 0.03;
-    return {
-      text: greeting.wishes[i % greeting.wishes.length],
-      xNorm: slot.side * slot.u * coneWidthRatio + jitterX + sway * slot.u * slot.u,
-      yNorm: slot.u + jitterY,
-      phase: rng() * Math.PI * 2,
-    };
-  });
 
   return {
     seed,
@@ -317,28 +256,41 @@ export function buildTreeSpec(nameId, paletteId, greetingId) {
     palette,
     greeting,
     tierCount,
-    coneWidthRatio,
+    lobeAmp,
     sway,
     spiralTurns,
     spiralDir,
     topperKind,
     skyStars,
     foliage,
+    haloDots,
     ribbonPoints,
     stars,
     ornaments,
-    wishNodes,
   };
 }
 
 // ---------------- 双场景共享状态 ----------------
-export const OPEN_DURATION = 0.65;
+export const OPEN_DURATION = 0.85;
+
+const defaultHsl = (function () {
+  const rgb = hexToRgb(DEFAULT_CUSTOM_HEX) || [255, 107, 157];
+  return rgbToHsl(rgb[0], rgb[1], rgb[2]);
+})();
 
 export const cardState = {
   nameIndex: 0,
   paletteIndex: 0,
+  useCustomColor: false,
+  customColorOpen: false,
+  customH: defaultHsl.h,
+  customS: defaultHsl.s,
+  customL: defaultHsl.l,
+  customHex: DEFAULT_CUSTOM_HEX,
   greetingIndex: 0,
-  activeTab: 0, // 0: 名字, 1: 配色, 2: 祝福
+  fontIndex: 0,
+  columnOrder: DEFAULT_COLUMN_ORDER,
+  activeTab: 0, // 0: 名字, 1: 配色, 2: 祝福, 3: 字体
   phase: 'select', // 'select' | 'envelope' | 'tree'
   opening: false,
   openProgress: 0,
@@ -349,15 +301,33 @@ export const cardState = {
 let cachedSpecKey = '';
 let cachedSpec = null;
 
+export function getCustomHex() {
+  if (cardState.customHex) return cardState.customHex;
+  const rgb = hslToRgb(cardState.customH, cardState.customS, cardState.customL);
+  return rgbToHex(rgb[0], rgb[1], rgb[2]);
+}
+
+export function getEffectivePalette() {
+  if (cardState.useCustomColor) {
+    const derived = deriveCustomPalette(getCustomHex());
+    if (derived) return derived;
+  }
+  return PALETTES[cardState.paletteIndex % PALETTES.length];
+}
+
 export function getSelection() {
   const name = NAMES[cardState.nameIndex % NAMES.length];
-  const palette = PALETTES[cardState.paletteIndex % PALETTES.length];
+  const palette = getEffectivePalette();
   const greeting = GREETINGS[cardState.greetingIndex % GREETINGS.length];
+  const font = HANDWRITE_FONTS[cardState.fontIndex % HANDWRITE_FONTS.length];
+  const columnOrder = normalizeColumnOrder(cardState.columnOrder);
   const seed = deriveSeed(name.id, palette.id, greeting.id);
   return {
     name,
     palette,
     greeting,
+    font,
+    columnOrder,
     seed,
     code: formatSeedCode(seed),
   };
@@ -379,19 +349,71 @@ export function selectName(index) {
 
 export function selectPalette(index) {
   cardState.paletteIndex = ((index % PALETTES.length) + PALETTES.length) % PALETTES.length;
+  cardState.useCustomColor = false;
+}
+
+export function setCustomColorHsl(h, s, l) {
+  cardState.customH = Math.round(wrapHue(h));
+  cardState.customS = Math.round(clampNum(s, 0, 100));
+  cardState.customL = Math.round(clampNum(l, 0, 100));
+  const rgb = hslToRgb(cardState.customH, cardState.customS, cardState.customL);
+  cardState.customHex = rgbToHex(rgb[0], rgb[1], rgb[2]);
+  cardState.useCustomColor = true;
+}
+
+export function setCustomColorHex(rawHex) {
+  const norm = normalizeCustomHex(rawHex);
+  if (!norm) {
+    cardState.useCustomColor = false;
+    cardState.paletteIndex = 0;
+    return false;
+  }
+  const rgb = hexToRgb(norm);
+  const hsl = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+  cardState.customH = hsl.h;
+  cardState.customS = hsl.s;
+  cardState.customL = hsl.l;
+  cardState.customHex = norm;
+  cardState.useCustomColor = true;
+  return true;
+}
+
+export function toggleCustomColorOpen(force) {
+  const next = typeof force === 'boolean' ? force : !cardState.customColorOpen;
+  cardState.customColorOpen = next;
+  if (next) {
+    cardState.useCustomColor = true;
+  }
 }
 
 export function selectGreeting(index) {
   cardState.greetingIndex = ((index % GREETINGS.length) + GREETINGS.length) % GREETINGS.length;
 }
 
+export function selectFont(index) {
+  cardState.fontIndex = ((index % HANDWRITE_FONTS.length) + HANDWRITE_FONTS.length) % HANDWRITE_FONTS.length;
+}
+
+export function setColumnOrder(order) {
+  cardState.columnOrder = normalizeColumnOrder(order);
+}
+
+export function toggleColumnOrder() {
+  cardState.columnOrder = cardState.columnOrder === 'ltr' ? 'rtl' : 'ltr';
+  return cardState.columnOrder;
+}
+
 export function cyclePalette() {
-  selectPalette(cardState.paletteIndex + 1);
+  if (cardState.useCustomColor) {
+    cardState.useCustomColor = false;
+  } else {
+    cardState.paletteIndex = (cardState.paletteIndex + 1) % PALETTES.length;
+  }
   cardState.feedPulse = 1;
 }
 
 export function setActiveTab(tab) {
-  cardState.activeTab = Math.max(0, Math.min(2, tab | 0));
+  cardState.activeTab = Math.max(0, Math.min(3, tab | 0));
 }
 
 export function generateCard() {
@@ -419,7 +441,6 @@ export function advanceOpenAnimation(dt) {
   return true;
 }
 
-// 返回选择态，保留当前已选项以便微调
 export function resetToSelect() {
   cardState.phase = 'select';
   cardState.activeTab = 0;
@@ -427,7 +448,6 @@ export function resetToSelect() {
   cardState.openProgress = 0;
 }
 
-// 再生成一棵：复位到选择态，并随机切换到一组不同于当前的预设组合
 export function regenerateCard(randomFn) {
   const rand = typeof randomFn === 'function' ? randomFn : Math.random;
   const prevName = cardState.nameIndex;
@@ -445,6 +465,8 @@ export function regenerateCard(randomFn) {
 
   cardState.nameIndex = nextName;
   cardState.paletteIndex = nextPalette;
+  cardState.useCustomColor = false;
+  cardState.customColorOpen = false;
   cardState.greetingIndex = nextGreeting;
   cardState.phase = 'select';
   cardState.activeTab = 0;
@@ -460,6 +482,8 @@ export function exportProgressSnapshot() {
     nameId: sel.name.id,
     paletteId: sel.palette.id,
     greetingId: sel.greeting.id,
+    fontId: sel.font.id,
+    columnOrder: sel.columnOrder,
   };
 }
 
@@ -473,7 +497,17 @@ export function restoreProgressSnapshot(record) {
   }
   if (cardState.phase === 'select' && cardState.generatedCount === record.generatedCount) {
     if (typeof record.nameId === 'string') cardState.nameIndex = findById(NAMES, record.nameId);
-    if (typeof record.paletteId === 'string') cardState.paletteIndex = findById(PALETTES, record.paletteId);
+    if (typeof record.paletteId === 'string') {
+      const customHex = parseCustomPaletteId(record.paletteId);
+      if (customHex) {
+        setCustomColorHex(customHex);
+      } else {
+        cardState.useCustomColor = false;
+        cardState.paletteIndex = findById(PALETTES, record.paletteId);
+      }
+    }
     if (typeof record.greetingId === 'string') cardState.greetingIndex = findById(GREETINGS, record.greetingId);
+    if (typeof record.fontId === 'string') cardState.fontIndex = findById(HANDWRITE_FONTS, record.fontId);
+    if (typeof record.columnOrder === 'string') cardState.columnOrder = normalizeColumnOrder(record.columnOrder);
   }
 }
