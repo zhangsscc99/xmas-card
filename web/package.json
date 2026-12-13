@@ -1,0 +1,14 @@
+{
+  "name": "xmas-card-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "H5 随机圣诞树贺卡（纯静态原生 ESM，零运行时依赖）",
+  "scripts": {
+    "dev": "node e2e/serve.mjs",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0"
+  }
+}

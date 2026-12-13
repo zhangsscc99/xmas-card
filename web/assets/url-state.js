@@ -1,0 +1,92 @@
+/**
+ * Stateless URL query encoder/decoder.
+ * Encodes recipient name, blessing, color palette, and random seed directly in URL search params.
+ * Zero backend and zero localStorage dependency for restoring shared cards.
+ */
+
+import { PALETTE_MAP, pickDefaultBlessing, resolvePaletteId } from './palettes.js';
+import { createPrngFromString, generateRandomSeed } from './prng.js';
+
+export const MAX_NAME_LEN = 16;
+export const MAX_BLESSING_LEN = 40;
+
+function clampText(raw, maxLen) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  // Use Array.from so surrogate pairs / emoji count cleanly as single characters
+  return Array.from(cleaned).slice(0, maxLen).join('');
+}
+
+function sanitizeSeed(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20);
+  return cleaned;
+}
+
+/**
+ * Normalize raw form input into a fully deterministic card payload.
+ */
+export function buildCardPayload({ name, blessing = '', paletteChoice = 'rose', seed = '' }) {
+  const safeName = clampText(name, MAX_NAME_LEN);
+  const safeSeed = sanitizeSeed(seed) || generateRandomSeed();
+
+  // Derive helper PRNG from seed + name for resolving 'random' palette & empty default blessing
+  const helperPrng = createPrngFromString(`resolve|${safeSeed}|${safeName}|${paletteChoice}`);
+  const palette = resolvePaletteId(paletteChoice, helperPrng);
+
+  const safeBlessingRaw = clampText(blessing, MAX_BLESSING_LEN);
+  const safeBlessing = safeBlessingRaw || pickDefaultBlessing(helperPrng);
+
+  return {
+    name: safeName,
+    blessing: safeBlessing,
+    palette,
+    seed: safeSeed,
+  };
+}
+
+/**
+ * Encode card payload to a relative query string: ?n=...&m=...&c=...&s=...
+ */
+export function encodeCardToSearch(card) {
+  const params = new URLSearchParams();
+  params.set('n', clampText(card.name, MAX_NAME_LEN));
+  params.set('m', clampText(card.blessing, MAX_BLESSING_LEN));
+  params.set('c', PALETTE_MAP[card.palette] ? card.palette : 'rose');
+  params.set('s', sanitizeSeed(card.seed) || 'xmas2026');
+  return `?${params.toString()}`;
+}
+
+/**
+ * Build full shareable URL preserving the current origin and subpath (e.g. /xmas/).
+ */
+export function buildShareUrl(card, loc = window.location) {
+  const base = `${loc.origin}${loc.pathname}`;
+  return `${base}${encodeCardToSearch(card)}`;
+}
+
+/**
+ * Parse card payload from URL search string.
+ * Returns null if no shared card is encoded in the URL.
+ */
+export function parseCardFromSearch(search = window.location.search) {
+  const params = new URLSearchParams(search);
+  const rawName = params.get('n');
+  if (!rawName || !clampText(rawName, MAX_NAME_LEN)) {
+    return null;
+  }
+
+  const name = clampText(rawName, MAX_NAME_LEN);
+  const rawSeed = sanitizeSeed(params.get('s') || '');
+  // Deterministic fallback seed if someone crafts a minimal URL with only ?n=...
+  const seed = rawSeed || `u_${name}`;
+  const rawPalette = (params.get('c') || 'random').trim().toLowerCase();
+  const rawBlessing = params.get('m') || '';
+
+  return buildCardPayload({
+    name,
+    blessing: rawBlessing,
+    paletteChoice: rawPalette,
+    seed,
+  });
+}

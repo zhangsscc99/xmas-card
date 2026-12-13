@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#06040b" />
+  <title>圣诞星光信封 · 随机圣诞树贺卡</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230c0617'/%3E%3Cpath d='M32 10L46 34H37L50 52H14L27 34H18L32 10Z' fill='%23ff79bc'/%3E%3Ccircle cx='32' cy='10' r='4' fill='%23fff6fb'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./assets/styles.css" />
+</head>
+<body data-state="compose" data-palette="rose">
+  <!-- Deep nocturnal backdrop & live 60fps ambient stardust -->
+  <div class="sky-backdrop" aria-hidden="true"></div>
+  <canvas id="ambient-canvas" class="ambient-canvas" aria-hidden="true"></canvas>
+
+  <main class="app-shell">
+    <!-- ==================== STATE 1: COMPOSE FORM ==================== -->
+    <section id="view-compose" class="view view-compose" aria-label="定制你的圣诞树贺卡">
+      <div class="compose-inner">
+        <header class="compose-header">
+          <div class="emblem-wrap" aria-hidden="true">
+            <svg class="emblem-svg" viewBox="0 0 64 64" fill="none">
+              <path d="M32 6L34.6 11.4L40 14L34.6 16.6L32 22L29.4 16.6L24 14L29.4 11.4L32 6Z" fill="currentColor" opacity="0.95"/>
+              <path d="M32 19L45 36H37L49 51H15L27 36H19L32 19Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" opacity="0.88"/>
+              <path d="M23 47C29 44.5 36 42.5 41 39.5M25 35.5C30 33.5 35 31.8 39 29.5" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.9"/>
+              <rect x="29" y="51" width="6" height="6" rx="1.5" fill="currentColor" opacity="0.9"/>
+            </svg>
+          </div>
+          <p class="eyebrow">XMAS STARLIGHT POST</p>
+          <h1 class="compose-title">把一棵发光的圣诞树<br />藏进信封送给 TA</h1>
+          <p class="compose-subtitle">无需画画，输入名字与祝福，生成一棵独一无二的星光圣诞树</p>
+        </header>
+
+        <form id="compose-form" class="glass-card" novalidate>
+          <!-- Recipient Name -->
+          <div class="field-group">
+            <div class="field-label-row">
+              <label for="input-name" class="field-label">祝福人名字 <span class="required-dot" aria-hidden="true">*</span></label>
+              <span id="name-count" class="char-count" aria-live="polite">0/16</span>
+            </div>
+            <input
+              id="input-name"
+              name="name"
+              type="text"
+              class="text-input"
+              maxlength="16"
+              autocomplete="off"
+              enterkeyhint="next"
+              placeholder="输入 TA 的名字，如：小星"
+              required
+            />
+            <p id="name-error" class="field-error" role="alert" hidden></p>
+          </div>
+
+          <!-- Palette Picker -->
+          <div class="field-group">
+            <div class="field-label-row">
+              <span class="field-label">树的光晕配色</span>
+              <span id="palette-caption" class="palette-caption">粉晶星尘</span>
+            </div>
+            <div id="palette-grid" class="palette-grid" role="radiogroup" aria-label="选择圣诞树配色">
+              <!-- Populated deterministically by app.js -->
+            </div>
+          </div>
+
+          <!-- Blessing Input -->
+          <div class="field-group">
+            <div class="field-label-row">
+              <label for="input-blessing" class="field-label">圣诞祝福语 <span class="optional-tag">选填</span></label>
+              <div class="blessing-tools">
+                <span id="blessing-count" class="char-count" aria-live="polite">0/40</span>
+                <button type="button" id="btn-inspire" class="mini-pill-btn" aria-label="随机填入一句祝福灵感">
+                  换一句
+                </button>
+              </div>
+            </div>
+            <textarea
+              id="input-blessing"
+              name="blessing"
+              class="text-input text-area"
+              rows="2"
+              maxlength="40"
+              placeholder="写一句想对 TA 说的话（留空将自动附赠一句）"
+            ></textarea>
+          </div>
+
+          <button type="submit" id="btn-generate" class="primary-cta">
+            <span class="cta-glow" aria-hidden="true"></span>
+            <span class="cta-text">装进圣诞信封</span>
+            <svg class="cta-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4 10H16M16 10L11 5M16 10L11 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ==================== STATE 2: SEALED ENVELOPE ==================== -->
+    <section id="view-envelope" class="view view-envelope" aria-label="圣诞树信封" hidden>
+      <div class="top-nav">
+        <button type="button" id="btn-env-edit" class="ghost-btn">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M12.5 5L7.5 10L12.5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>重新制作</span>
+        </button>
+        <button type="button" id="btn-env-share" class="ghost-btn">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M8.5 11.5L11.5 8.5M7 13L5.8 14.2C4.7 15.3 4.7 17.1 5.8 18.2C6.9 19.3 8.7 19.3 9.8 18.2L11 17M9 3L10.2 1.8C11.3 0.7 13.1 0.7 14.2 1.8C15.3 2.9 15.3 4.7 14.2 5.8L13 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span>分享信封</span>
+        </button>
+      </div>
+
+      <div class="envelope-stage">
+        <div class="envelope-intro">
+          <p class="eyebrow">SPECIAL DELIVERY · DEC 25</p>
+          <p class="envelope-lead">你收到一封藏着圣诞树的星光来信</p>
+        </div>
+
+        <button
+          type="button"
+          id="envelope-card"
+          class="envelope-card"
+          aria-label="点击拆开圣诞树信封"
+        >
+          <span class="envelope-halo" aria-hidden="true"></span>
+          <span class="envelope-body" aria-hidden="true">
+            <!-- Luminous inner glow & greeting card peeking out on open -->
+            <span class="envelope-inner-glow"></span>
+            <span class="envelope-letter">
+              <span class="letter-star">✦</span>
+              <span class="letter-line"></span>
+              <span class="letter-line short"></span>
+            </span>
+
+            <!-- Envelope side folds & front pocket -->
+            <span class="envelope-back"></span>
+            <span class="envelope-flap"></span>
+            <span class="envelope-front">
+              <span class="envelope-foil-border"></span>
+              <span class="envelope-stamp">
+                <span class="stamp-star">✦</span>
+                <span class="stamp-text">DEC 25</span>
+              </span>
+              <span class="envelope-address">
+                <span class="address-label">TO MY DEAR</span>
+                <strong id="envelope-recipient" class="address-name">小星</strong>
+              </span>
+            </span>
+
+            <!-- Embossed Wax Seal -->
+            <span class="wax-seal">
+              <span class="wax-seal-ring"></span>
+              <svg class="wax-seal-icon" viewBox="0 0 24 24" fill="none">
+                <path d="M12 3L14.1 9.1L20.5 11.5L14.1 13.9L12 20L9.9 13.9L3.5 11.5L9.9 9.1L12 3Z" fill="currentColor"/>
+              </svg>
+            </span>
+          </span>
+        </button>
+
+        <p class="envelope-hint">
+          <span class="hint-dot" aria-hidden="true"></span>
+          <span>轻触信封，拆开属于你的圣诞树</span>
+        </p>
+      </div>
+    </section>
+
+    <!-- ==================== STATE 3: LUMINOUS TREE ==================== -->
+    <section id="view-tree" class="view view-tree" aria-label="专属圣诞树贺卡" hidden>
+      <!-- Deterministic procedural tree canvas -->
+      <canvas id="tree-canvas" class="tree-canvas" aria-label="为你生成的发光圣诞树"></canvas>
+
+      <div class="tree-overlay">
+        <div class="top-nav">
+          <button type="button" id="btn-tree-envelope" class="ghost-btn">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <rect x="3" y="5" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M3.5 6L10 10.8L16.5 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <span>合上信封</span>
+          </button>
+          <button type="button" id="btn-tree-new" class="ghost-btn">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 4.5V15.5M4.5 10H15.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            <span>我也做一棵</span>
+          </button>
+        </div>
+
+        <header class="tree-header">
+          <p class="tree-eyebrow">MERRY CHRISTMAS</p>
+          <h2 id="tree-recipient" class="tree-recipient">To 小星</h2>
+        </header>
+
+        <footer class="tree-footer">
+          <div class="blessing-box">
+            <p id="tree-blessing" class="tree-blessing"></p>
+            <p id="tree-meta" class="tree-meta"></p>
+          </div>
+
+          <div class="action-bar">
+            <button type="button" id="btn-save-png" class="action-btn action-primary">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M10 3.5V12.5M10 12.5L6.5 9M10 12.5L13.5 9M4 15.5H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>保存贺卡图</span>
+            </button>
+            <button type="button" id="btn-share-link" class="action-btn action-secondary">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="14.5" cy="5" r="2.2" stroke="currentColor" stroke-width="1.6"/>
+                <circle cx="5.5" cy="10" r="2.2" stroke="currentColor" stroke-width="1.6"/>
+                <circle cx="14.5" cy="15" r="2.2" stroke="currentColor" stroke-width="1.6"/>
+                <path d="M7.5 8.9L12.5 6.1M7.5 11.1L12.5 13.9" stroke="currentColor" stroke-width="1.6"/>
+              </svg>
+              <span>分享链接</span>
+            </button>
+          </div>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <!-- Share sheet modal (for inspecting / copying link easily on any device) -->
+  <div id="share-modal" class="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title" hidden>
+    <div class="share-modal-backdrop" id="share-modal-backdrop"></div>
+    <div class="share-sheet">
+      <div class="share-sheet-header">
+        <h3 id="share-modal-title" class="share-sheet-title">分享这封圣诞树信封</h3>
+        <button type="button" id="btn-share-close" class="icon-close-btn" aria-label="关闭分享弹窗">✕</button>
+      </div>
+      <p class="share-sheet-desc">朋友打开链接后，会先看到写着 TA 名字的信封，点开即可还原同一棵圣诞树与祝福。</p>
+      <div class="share-url-box">
+        <input id="share-url-input" class="share-url-input" type="text" readonly aria-label="分享链接地址" />
+      </div>
+      <div class="share-sheet-actions">
+        <button type="button" id="btn-copy-url" class="action-btn action-primary">复制链接</button>
+        <button type="button" id="btn-native-share" class="action-btn action-secondary" hidden>系统分享</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast feedback -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./assets/app.js"></script>
+</body>
+</html>
