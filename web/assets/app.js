@@ -94,6 +94,7 @@ const treeMeta = document.getElementById('tree-meta');
 const btnTreeRemake = document.getElementById('btn-tree-remake');
 const btnTreeEnvelope = document.getElementById('btn-tree-envelope');
 const btnSavePng = document.getElementById('btn-save-png');
+const btnPreviewSave = document.getElementById('btn-preview-save');
 const btnShareLink = document.getElementById('btn-share-link');
 
 const shareModal = document.getElementById('share-modal');
@@ -130,6 +131,15 @@ let revealRafId = 0;
 let toastTimer = 0;
 let fontApplySeq = 0;
 let activeFontPromise = Promise.resolve();
+let saveActionInFlight = false;
+let saveOpSeq = 0;
+let cachedPoster = null;
+
+// Timeout guard for navigator.share(): keeps click -> export -> share-race -> preview
+// strictly within 2.5s when share() hangs (e.g. headless Chrome or silent WebViews).
+const SHARE_TIMEOUT_MS = 1500;
+const SAVE_BTN_DEFAULT_TEXT = '保存贺卡图';
+const PREVIEW_BTN_DEFAULT_TEXT = '预览 / 长按保存';
 
 function applyThemeCss(paletteId) {
   const p = getPaletteById(paletteId);
@@ -588,6 +598,7 @@ function setViewState(nextState) {
 
 function enterComposeState({ resetUrl = true, prefillFromCurrent = false } = {}) {
   clearPendingTransitions();
+  invalidatePosterCache();
   closeShareModal();
   closeSavePreviewModal();
 
@@ -612,6 +623,7 @@ function enterComposeState({ resetUrl = true, prefillFromCurrent = false } = {})
 
 function enterEnvelopeState(card, { syncUrl = true } = {}) {
   clearPendingTransitions();
+  invalidatePosterCache();
   closeShareModal();
   closeSavePreviewModal();
 
@@ -818,16 +830,95 @@ function triggerDirectDownload(blob, fileName) {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
 }
 
+function invalidatePosterCache() {
+  saveOpSeq += 1;
+  cachedPoster = null;
+}
+
+function setSaveButtonsBusy(activeBtn, busyText) {
+  saveActionInFlight = true;
+  if (btnSavePng) btnSavePng.disabled = true;
+  if (btnPreviewSave) btnPreviewSave.disabled = true;
+  const label = activeBtn ? activeBtn.querySelector('span') : null;
+  if (label && busyText) {
+    label.textContent = busyText;
+  }
+}
+
+function restoreSaveButtons() {
+  saveActionInFlight = false;
+  const saveLabel = btnSavePng ? btnSavePng.querySelector('span') : null;
+  if (saveLabel) saveLabel.textContent = SAVE_BTN_DEFAULT_TEXT;
+  if (btnSavePng) btnSavePng.disabled = false;
+
+  const previewLabel = btnPreviewSave ? btnPreviewSave.querySelector('span') : null;
+  if (previewLabel) previewLabel.textContent = PREVIEW_BTN_DEFAULT_TEXT;
+  if (btnPreviewSave) btnPreviewSave.disabled = false;
+}
+
+async function getOrExportPosterBlob(model) {
+  if (cachedPoster && cachedPoster.model === model && cachedPoster.blob) {
+    return cachedPoster.blob;
+  }
+  const blob = await exportPosterPngBlob(model);
+  if (currentModel === model) {
+    cachedPoster = { model, blob, dataUrl: null };
+  }
+  return blob;
+}
+
+async function getOrCreatePosterDataUrl(model, blob) {
+  if (cachedPoster && cachedPoster.model === model && cachedPoster.dataUrl) {
+    return cachedPoster.dataUrl;
+  }
+  const dataUrl = await blobToDataUrl(blob);
+  if (cachedPoster && cachedPoster.model === model) {
+    cachedPoster.dataUrl = dataUrl;
+  } else if (currentModel === model) {
+    cachedPoster = { model, blob, dataUrl };
+  }
+  return dataUrl;
+}
+
+function invokeShareWithTimeout(shareData, timeoutMs = SHARE_TIMEOUT_MS) {
+  let sharePromise;
+  try {
+    sharePromise = Promise.resolve(navigator.share(shareData));
+  } catch (syncErr) {
+    return Promise.reject(syncErr);
+  }
+  // Prevent late unhandledrejection if sharePromise rejects after timeout wins
+  sharePromise.catch(() => {});
+
+  let timerId = 0;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = window.setTimeout(() => {
+      const err = new Error(`Web Share timed out after ${timeoutMs}ms`);
+      err.name = 'ShareTimeoutError';
+      reject(err);
+    }, timeoutMs);
+  });
+
+  return Promise.race([sharePromise, timeoutPromise]).finally(() => {
+    if (timerId) {
+      clearTimeout(timerId);
+      timerId = 0;
+    }
+  });
+}
+
 async function handleSavePng() {
-  if (!currentModel || !currentCard) return;
-  btnSavePng.disabled = true;
-  const label = btnSavePng.querySelector('span');
-  const prevText = label.textContent;
-  label.textContent = '生成中…';
+  if (!currentModel || !currentCard || saveActionInFlight) return;
+  const opModel = currentModel;
+  const opCard = currentCard;
+  const opSeq = ++saveOpSeq;
+  setSaveButtonsBusy(btnSavePng, '生成中…');
 
   try {
-    const blob = await exportPosterPngBlob(currentModel);
-    const safeFileName = currentCard.name.replace(/[\\/:*?"<>|\s]+/g, '_') || 'xmas';
+    const blob = await getOrExportPosterBlob(opModel);
+    if (opSeq !== saveOpSeq || body.dataset.state !== 'tree') return;
+
+    const safeFileName = opCard.name.replace(/[\\/:*?"<>|\s]+/g, '_') || 'xmas';
     const fileName = `xmas-tree-${safeFileName}.png`;
     const pngFile = new File([blob], fileName, { type: 'image/png' });
 
@@ -838,37 +929,72 @@ async function handleSavePng() {
       return;
     }
 
-    // Tier 1 (Mobile / Touch priority): Web Share Level 2 with PNG file
+    // Tier 1 (Mobile / Touch priority): Web Share Level 2 with PNG file + timeout race
     // On iOS Safari, tapping "存储图像" in the system share sheet saves directly into Photos.
+    // Timeout race ensures hung share() (headless Chrome / silent WebView) degrades cleanly.
+    let shareTimedOut = false;
     if (canSharePngFile(pngFile)) {
       try {
-        await navigator.share({
-          files: [pngFile],
-          title: `给 ${currentCard.name} 的圣诞树贺卡`,
-          text: currentCard.blessing,
-        });
+        await invokeShareWithTimeout(
+          {
+            files: [pngFile],
+            title: `给 ${opCard.name} 的圣诞树贺卡`,
+            text: opCard.blessing,
+          },
+          SHARE_TIMEOUT_MS
+        );
+        if (opSeq !== saveOpSeq || body.dataset.state !== 'tree') return;
         showToast('已调用分享，点「存储图像」即可进相册', 3200);
         return;
       } catch (err) {
+        if (opSeq !== saveOpSeq || body.dataset.state !== 'tree') return;
         if (err && err.name === 'AbortError') {
-          showToast('已取消分享，可再次点击保存', 2600);
+          showToast('已取消分享，可再次点击保存', 2800);
           return;
         }
-        // Non-AbortError (e.g. NotAllowedError or WebView file-share rejection):
+        shareTimedOut = Boolean(err && err.name === 'ShareTimeoutError');
+        // Non-AbortError (timeout, NotAllowedError, or WebView file-share rejection):
         // degrade cleanly to Tier 2 full-screen preview + long-press save.
       }
     }
 
-    // Tier 2 (Fallback for iOS HTTP / WeChat / Douyin / unsupported file share):
+    // Tier 2 (Fallback for iOS HTTP / WeChat / Douyin / hung or unsupported file share):
     // Full-screen <img> preview overlay with "长按图片 → 存储到照片" guidance.
-    const dataUrl = await blobToDataUrl(blob);
+    const dataUrl = await getOrCreatePosterDataUrl(opModel, blob);
+    if (opSeq !== saveOpSeq || body.dataset.state !== 'tree') return;
+    await openSavePreviewModal(dataUrl);
+    showToast(
+      shareTimedOut ? '系统分享无响应，请长按图片保存' : '请长按图片保存',
+      3200
+    );
+  } catch {
+    if (opSeq === saveOpSeq) {
+      showToast('保存图片失败，请重试');
+    }
+  } finally {
+    restoreSaveButtons();
+  }
+}
+
+async function handlePreviewSave() {
+  if (!currentModel || !currentCard || saveActionInFlight) return;
+  const opModel = currentModel;
+  const opSeq = ++saveOpSeq;
+  setSaveButtonsBusy(btnPreviewSave, '生成预览中…');
+
+  try {
+    const blob = await getOrExportPosterBlob(opModel);
+    if (opSeq !== saveOpSeq || body.dataset.state !== 'tree') return;
+    const dataUrl = await getOrCreatePosterDataUrl(opModel, blob);
+    if (opSeq !== saveOpSeq || body.dataset.state !== 'tree') return;
     await openSavePreviewModal(dataUrl);
     showToast('请长按图片保存', 3200);
   } catch {
-    showToast('保存图片失败，请重试');
+    if (opSeq === saveOpSeq) {
+      showToast('生成预览图失败，请重试');
+    }
   } finally {
-    label.textContent = prevText;
-    btnSavePng.disabled = false;
+    restoreSaveButtons();
   }
 }
 
@@ -1025,6 +1151,9 @@ function bindEvents() {
   });
 
   btnSavePng.addEventListener('click', handleSavePng);
+  if (btnPreviewSave) {
+    btnPreviewSave.addEventListener('click', handlePreviewSave);
+  }
 
   btnShareLink.addEventListener('click', async () => {
     if (!currentCard) return;

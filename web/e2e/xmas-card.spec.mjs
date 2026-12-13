@@ -1744,4 +1744,203 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
         `env=${Math.round(envelopeBox.width)}x${Math.round(envelopeBox.height)}@${Math.round(envelopeBox.x)},gap=${Math.round(envelopeBox.x - (remakeBox.x + remakeBox.width))}px)`
     );
   });
+
+  test('7. 保存链路加固：share() 永不 resolve 超时 2.5s 内降级预览、AbortError 不弹预览恢复按钮、正常 resolve 后仍可点预览/长按保存', async ({
+    browser,
+    baseURL,
+  }) => {
+    const IOS_UA =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+    const cardQuery =
+      `/?n=${encodeURIComponent('小星')}&m=${encodeURIComponent('圣诞快乐，岁岁常安')}` +
+      '&c=custom-3acedf&f=longcang&d=rtl&s=saveharden2026';
+
+    const openTreeWithMock = async (initScript) => {
+      const ctx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        userAgent: IOS_UA,
+      });
+      const p = await ctx.newPage();
+      const errs = [];
+      p.on('console', (msg) => {
+        if (msg.type() === 'error') errs.push(msg.text());
+      });
+      p.on('pageerror', (err) => errs.push(String(err)));
+      await p.addInitScript(initScript);
+      await p.goto(`${baseURL}${cardQuery}`, { waitUntil: 'networkidle' });
+      await expect(p.locator('body')).toHaveAttribute('data-state', 'envelope');
+      await expect(p.locator('body')).toHaveAttribute('data-font-ready', 'true');
+      await p.locator('#envelope-card').click();
+      await p.waitForFunction(
+        () => document.body.dataset.state === 'tree' && document.body.dataset.treeReady === 'true',
+        { timeout: 2500 }
+      );
+      return { ctx, p, errs };
+    };
+
+    // 7a. navigator.share returns a never-resolving Promise -> within 2.5s #save-preview-modal (1080x1920) appears & button restores
+    const hung = await openTreeWithMock(() => {
+      window.__HUNG_SHARE_CALLED__ = 0;
+      Object.defineProperty(navigator, 'canShare', {
+        configurable: true,
+        value: (data) => Boolean(data && Array.isArray(data.files) && data.files.length > 0),
+      });
+      Object.defineProperty(navigator, 'share', {
+        configurable: true,
+        value: () => {
+          window.__HUNG_SHARE_CALLED__ += 1;
+          return new Promise(() => {});
+        },
+      });
+    });
+
+    const hungStart = Date.now();
+    await hung.p.locator('#btn-save-png').click();
+    await expect(hung.p.locator('#save-preview-modal')).toBeVisible({ timeout: 2500 });
+    await hung.p.waitForFunction(
+      () => {
+        const img = document.getElementById('save-preview-img');
+        const btn = document.getElementById('btn-save-png');
+        const label = btn?.querySelector('span')?.textContent?.trim();
+        return (
+          Boolean(img && img.complete && img.naturalWidth === 1080 && img.naturalHeight === 1920) &&
+          Boolean(btn && !btn.disabled && label === '保存贺卡图')
+        );
+      },
+      { timeout: 2500 }
+    );
+    const hungFallbackMs = Date.now() - hungStart;
+    expect(hungFallbackMs).toBeLessThanOrEqual(2500);
+    expect(await hung.p.evaluate(() => window.__HUNG_SHARE_CALLED__)).toBe(1);
+    await expect(hung.p.locator('#btn-save-png')).toBeEnabled();
+    await expect(hung.p.locator('#btn-save-png')).toContainText('保存贺卡图');
+    await expect(hung.p.locator('#btn-preview-save')).toBeEnabled();
+    await expect(hung.p.locator('#btn-preview-save')).toContainText('预览 / 长按保存');
+    await expect(hung.p.locator('#toast')).toBeVisible();
+    await expect(hung.p.locator('#toast')).toContainText('请长按图片保存');
+    await hung.p.locator('#save-preview-backdrop').click({ position: { x: 8, y: 8 } });
+    await expect(hung.p.locator('#save-preview-modal')).toBeHidden();
+    expect(hung.errs).toEqual([]);
+    await hung.ctx.close();
+
+    // 7b. navigator.share throws AbortError -> no preview modal, button restores, toast indicates cancellation
+    const aborted = await openTreeWithMock(() => {
+      window.__ABORT_SHARE_CALLED__ = 0;
+      Object.defineProperty(navigator, 'canShare', {
+        configurable: true,
+        value: (data) => Boolean(data && Array.isArray(data.files) && data.files.length > 0),
+      });
+      Object.defineProperty(navigator, 'share', {
+        configurable: true,
+        value: async () => {
+          window.__ABORT_SHARE_CALLED__ += 1;
+          throw new DOMException('Share canceled by user', 'AbortError');
+        },
+      });
+    });
+
+    await aborted.p.locator('#btn-save-png').click();
+    await expect(aborted.p.locator('#toast')).toBeVisible();
+    await expect(aborted.p.locator('#toast')).toContainText('取消');
+    await expect(aborted.p.locator('#toast')).toContainText('可再次点击');
+    await expect(aborted.p.locator('#btn-save-png')).toBeEnabled();
+    await expect(aborted.p.locator('#btn-save-png')).toContainText('保存贺卡图');
+    await expect(aborted.p.locator('#btn-preview-save')).toBeEnabled();
+    await aborted.p.waitForTimeout(200);
+    await expect(aborted.p.locator('#save-preview-modal')).toBeHidden();
+    expect(await aborted.p.evaluate(() => window.__ABORT_SHARE_CALLED__)).toBe(1);
+    expect(aborted.errs).toEqual([]);
+    await aborted.ctx.close();
+
+    // 7c. navigator.share resolves normally -> success toast + button restores + persistent "预览 / 长按保存" entry still works
+    const resolved = await openTreeWithMock(() => {
+      window.__OK_SHARE_CALLS__ = 0;
+      Object.defineProperty(navigator, 'canShare', {
+        configurable: true,
+        value: (data) => Boolean(data && Array.isArray(data.files) && data.files.length > 0),
+      });
+      Object.defineProperty(navigator, 'share', {
+        configurable: true,
+        value: async (data) => {
+          if (!data?.files?.length || data.files[0].type !== 'image/png') {
+            throw new Error('Expected image/png file');
+          }
+          window.__OK_SHARE_CALLS__ += 1;
+        },
+      });
+    });
+
+    // Verify always-present save area buttons: distinct labels, >= 44px height, inside 390x844, non-overlapping
+    const saveBtn = resolved.p.locator('#btn-save-png');
+    const shareBtn = resolved.p.locator('#btn-share-link');
+    const previewBtn = resolved.p.locator('#btn-preview-save');
+    await expect(saveBtn).toBeVisible();
+    await expect(shareBtn).toBeVisible();
+    await expect(previewBtn).toBeVisible();
+    const saveText = (await saveBtn.innerText()).trim();
+    const shareText = (await shareBtn.innerText()).trim();
+    const previewText = (await previewBtn.innerText()).trim();
+    expect(saveText).toBe('保存贺卡图');
+    expect(shareText).toBe('分享链接');
+    expect(previewText).toBe('预览 / 长按保存');
+    expect(new Set([saveText, shareText, previewText]).size).toBe(3);
+
+    const saveBox = await saveBtn.boundingBox();
+    const shareBox = await shareBtn.boundingBox();
+    const previewBox = await previewBtn.boundingBox();
+    for (const [name, box] of [
+      ['btn-save-png', saveBox],
+      ['btn-share-link', shareBox],
+      ['btn-preview-save', previewBox],
+    ]) {
+      expect(box, `${name} box exists`).not.toBeNull();
+      expect(box.height, `${name} height >= 44px`).toBeGreaterThanOrEqual(44);
+      expect(box.x, `${name} left >= 0`).toBeGreaterThanOrEqual(0);
+      expect(box.y, `${name} top >= 0`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${name} right <= 390`).toBeLessThanOrEqual(390.5);
+      expect(box.y + box.height, `${name} bottom <= 844`).toBeLessThanOrEqual(844.5);
+    }
+    const toRect = (b) => ({ left: b.x, right: b.x + b.width, top: b.y, bottom: b.y + b.height });
+    expect(rectsOverlap(toRect(saveBox), toRect(previewBox))).toBe(false);
+    expect(rectsOverlap(toRect(shareBox), toRect(previewBox))).toBe(false);
+
+    // Step 1: Normal share resolve -> success toast, no modal, button restored
+    await saveBtn.click();
+    await resolved.p.waitForFunction(() => window.__OK_SHARE_CALLS__ === 1, { timeout: 10_000 });
+    await expect(resolved.p.locator('#toast')).toBeVisible();
+    await expect(resolved.p.locator('#toast')).toContainText('已调用分享');
+    await expect(resolved.p.locator('#save-preview-modal')).toBeHidden();
+    await expect(saveBtn).toBeEnabled();
+    await expect(saveBtn).toContainText('保存贺卡图');
+    await expect(previewBtn).toBeEnabled();
+
+    // Step 2: Even after share succeeded, clicking persistent "预览 / 长按保存" opens 1080x1920 preview
+    await previewBtn.click();
+    await expect(resolved.p.locator('#save-preview-modal')).toBeVisible();
+    const postSharePreview = await resolved.p.evaluate(() => {
+      const img = document.getElementById('save-preview-img');
+      return {
+        complete: img.complete,
+        naturalWidth: img.naturalWidth,
+        naturalHeight: img.naturalHeight,
+      };
+    });
+    expect(postSharePreview).toEqual({ complete: true, naturalWidth: 1080, naturalHeight: 1920 });
+    await expect(previewBtn).toBeEnabled();
+    await expect(previewBtn).toContainText('预览 / 长按保存');
+    expect(await resolved.p.evaluate(() => window.__OK_SHARE_CALLS__)).toBe(1);
+    await resolved.p.locator('#save-preview-backdrop').click({ position: { x: 8, y: 8 } });
+    await expect(resolved.p.locator('#save-preview-modal')).toBeHidden();
+    expect(resolved.errs).toEqual([]);
+    await resolved.ctx.close();
+
+    console.log(
+      `[METRICS-SAVE-HARDENING] hungFallbackMs=${hungFallbackMs}ms(<=2500ms,1080x1920) ` +
+        `abortModalHidden=true resolveOkCalls=1 postSharePreview=${postSharePreview.naturalWidth}x${postSharePreview.naturalHeight} ` +
+        `previewBtn=${Math.round(previewBox.width)}x${Math.round(previewBox.height)}@y${Math.round(previewBox.y)}`
+    );
+  });
 });
