@@ -15,9 +15,17 @@ import {
 } from './fonts.js';
 import {
   DEFAULT_BLESSINGS,
+  DEFAULT_CUSTOM_HEX,
   DEFAULT_PALETTE_ID,
   PALETTES,
   getPaletteById,
+  hexToRgb,
+  hslToRgb,
+  makeCustomPaletteId,
+  normalizeCustomHex,
+  parseCustomPaletteId,
+  rgbToHex,
+  rgbToHsl,
 } from './palettes.js';
 import { buildTreeModel, exportPosterPngBlob, renderTreeCanvas } from './tree-renderer.js';
 import {
@@ -51,6 +59,22 @@ const blessingCount = document.getElementById('blessing-count');
 const nameError = document.getElementById('name-error');
 const paletteGrid = document.getElementById('palette-grid');
 const paletteCaption = document.getElementById('palette-caption');
+const btnCustomColor = document.getElementById('btn-custom-color');
+const customColorPanel = document.getElementById('custom-color-panel');
+const customToggleHex = document.getElementById('custom-toggle-hex');
+const customHexValue = document.getElementById('custom-hex-value');
+const customRgbValue = document.getElementById('custom-rgb-value');
+const derivedDotBg = document.getElementById('derived-dot-bg');
+const derivedDotDeep = document.getElementById('derived-dot-deep');
+const derivedDotMid = document.getElementById('derived-dot-mid');
+const derivedDotAccent = document.getElementById('derived-dot-accent');
+const derivedDotText = document.getElementById('derived-dot-text');
+const sliderHue = document.getElementById('slider-hue');
+const sliderSat = document.getElementById('slider-sat');
+const sliderLight = document.getElementById('slider-light');
+const valHue = document.getElementById('val-hue');
+const valSat = document.getElementById('val-sat');
+const valLight = document.getElementById('val-light');
 const fontGrid = document.getElementById('font-grid');
 const fontCaption = document.getElementById('font-caption');
 const fontPreviewText = document.getElementById('font-preview-text');
@@ -84,6 +108,11 @@ const ambientCanvas = document.getElementById('ambient-canvas');
 // App State
 const sky = new AmbientSky(ambientCanvas);
 let selectedPaletteChoice = DEFAULT_PALETTE_ID;
+let customHsl = (() => {
+  const rgb = hexToRgb(DEFAULT_CUSTOM_HEX) || [255, 107, 157];
+  return rgbToHsl(rgb[0], rgb[1], rgb[2]);
+})();
+let customHex = DEFAULT_CUSTOM_HEX;
 let selectedFontChoice = DEFAULT_FONT_ID;
 let selectedOrderChoice = DEFAULT_COLUMN_ORDER;
 let currentCard = null;
@@ -106,6 +135,17 @@ function applyThemeCss(paletteId) {
   root.setProperty('--accent-glow', p.swatchGlow);
   root.setProperty('--seal-bg', p.sealBg);
   root.setProperty('--seal-rim', p.sealRim);
+  root.setProperty('--env-bg-1', p.envBg1 || '#1e1129');
+  root.setProperty('--env-bg-2', p.envBg2 || '#100818');
+  root.setProperty('--env-flap-1', p.envFlap1 || '#2d183e');
+  root.setProperty('--env-flap-2', p.envFlap2 || '#180d24');
+  root.setProperty('--ribbon-main', p.ribbonMain || p.sealBg);
+  root.setProperty('--ribbon-light', p.ribbonLight || p.sealRim);
+  root.setProperty('--ribbon-deep', p.ribbonDeep || p.giftDark);
+  root.setProperty('--ribbon-sheen', p.ribbonSheen || '#fff6fb');
+  root.setProperty('--card-text-main', p.textMain || '#ffffff');
+  root.setProperty('--card-text-blessing', p.textBlessing || '#fff9fc');
+  root.setProperty('--card-prefix', p.accent || p.uiAccent);
   body.dataset.palette = p.id;
   sky.setPalette(p.id);
 }
@@ -177,6 +217,7 @@ function saveDraftSafe() {
         name: inputName.value,
         blessing: inputBlessing.value,
         paletteChoice: selectedPaletteChoice,
+        customHex,
         fontChoice: selectedFontChoice,
         orderChoice: selectedOrderChoice,
       })
@@ -196,6 +237,9 @@ function loadDraftSafe() {
     }
     if (typeof parsed.blessing === 'string') {
       inputBlessing.value = Array.from(parsed.blessing).slice(0, MAX_BLESSING_LEN).join('');
+    }
+    if (typeof parsed.customHex === 'string') {
+      setCustomColorFromHex(parsed.customHex, { applyTheme: false });
     }
     if (typeof parsed.paletteChoice === 'string') {
       selectPaletteChoice(parsed.paletteChoice);
@@ -257,9 +301,79 @@ function buildPaletteButtons() {
   }
 }
 
+function syncCustomPickerUi({ applyTheme = true } = {}) {
+  const rgb = hslToRgb(customHsl.h, customHsl.s, customHsl.l);
+  customHex = rgbToHex(rgb[0], rgb[1], rgb[2]);
+  const upperHex = customHex.toUpperCase();
+  const customId = makeCustomPaletteId(customHex);
+  const derived = getPaletteById(customId);
+
+  if (sliderHue) sliderHue.value = String(customHsl.h);
+  if (sliderSat) sliderSat.value = String(customHsl.s);
+  if (sliderLight) sliderLight.value = String(customHsl.l);
+  if (valHue) valHue.textContent = `${customHsl.h}°`;
+  if (valSat) valSat.textContent = `${customHsl.s}%`;
+  if (valLight) valLight.textContent = `${customHsl.l}%`;
+  if (customToggleHex) customToggleHex.textContent = upperHex;
+  if (customHexValue) customHexValue.textContent = upperHex;
+  if (customRgbValue) customRgbValue.textContent = `RGB(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+
+  const satLow = rgbToHex(...hslToRgb(customHsl.h, 0, customHsl.l));
+  const satHigh = rgbToHex(...hslToRgb(customHsl.h, 100, customHsl.l));
+  const lightMid = rgbToHex(...hslToRgb(customHsl.h, customHsl.s, 50));
+
+  const root = document.documentElement.style;
+  root.setProperty('--custom-swatch', customHex);
+  root.setProperty('--custom-swatch-glow', derived.swatchGlow);
+  root.setProperty('--sat-track-bg', `linear-gradient(90deg, ${satLow} 0%, ${satHigh} 100%)`);
+  root.setProperty(
+    '--light-track-bg',
+    `linear-gradient(90deg, #000000 0%, ${lightMid} 50%, #ffffff 100%)`
+  );
+
+  if (derivedDotBg) derivedDotBg.style.background = derived.bgMid;
+  if (derivedDotDeep) derivedDotDeep.style.background = rgbToHex(...derived.foliageDeep);
+  if (derivedDotMid) derivedDotMid.style.background = rgbToHex(...derived.foliageMid);
+  if (derivedDotAccent) derivedDotAccent.style.background = derived.ribbonLight;
+  if (derivedDotText) derivedDotText.style.background = derived.textMain;
+
+  if (btnCustomColor) {
+    btnCustomColor.style.setProperty('--swatch-color', derived.uiAccent);
+    btnCustomColor.style.setProperty('--swatch-glow', derived.swatchGlow);
+  }
+
+  if (applyTheme && selectedPaletteChoice === 'custom') {
+    paletteCaption.textContent = `定制星色 ${upperHex}`;
+    applyThemeCss(customId);
+  }
+}
+
+function setCustomColorFromHex(rawHex, { applyTheme = true } = {}) {
+  const norm = normalizeCustomHex(rawHex);
+  if (!norm) return;
+  const rgb = hexToRgb(norm);
+  customHsl = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+  customHex = norm;
+  syncCustomPickerUi({ applyTheme });
+}
+
+function getEffectivePaletteChoice() {
+  if (selectedPaletteChoice === 'custom') {
+    return makeCustomPaletteId(customHex) || DEFAULT_PALETTE_ID;
+  }
+  return selectedPaletteChoice;
+}
+
 function selectPaletteChoice(choice) {
-  const valid = choice === 'random' || PALETTES.some((p) => p.id === choice);
-  selectedPaletteChoice = valid ? choice : DEFAULT_PALETTE_ID;
+  const parsedCustomHex = parseCustomPaletteId(choice);
+  if (parsedCustomHex) {
+    setCustomColorFromHex(parsedCustomHex, { applyTheme: false });
+    selectedPaletteChoice = 'custom';
+  } else {
+    const valid =
+      choice === 'random' || choice === 'custom' || PALETTES.some((p) => p.id === choice);
+    selectedPaletteChoice = valid ? choice : DEFAULT_PALETTE_ID;
+  }
 
   const buttons = paletteGrid.querySelectorAll('.palette-btn');
   for (const btn of buttons) {
@@ -268,9 +382,21 @@ function selectPaletteChoice(choice) {
     btn.setAttribute('aria-checked', active ? 'true' : 'false');
   }
 
+  const isCustom = selectedPaletteChoice === 'custom';
+  if (btnCustomColor) {
+    btnCustomColor.classList.toggle('is-active', isCustom);
+    btnCustomColor.setAttribute('aria-checked', isCustom ? 'true' : 'false');
+    btnCustomColor.setAttribute('aria-expanded', isCustom ? 'true' : 'false');
+  }
+  if (customColorPanel) {
+    customColorPanel.hidden = !isCustom;
+  }
+
   if (selectedPaletteChoice === 'random') {
     paletteCaption.textContent = '生成时随机揭晓';
     applyThemeCss(DEFAULT_PALETTE_ID);
+  } else if (isCustom) {
+    syncCustomPickerUi({ applyTheme: true });
   } else {
     const p = getPaletteById(selectedPaletteChoice);
     paletteCaption.textContent = p.name;
@@ -492,18 +618,19 @@ function openEnvelopeToTree() {
   const rect = envelopeCard.getBoundingClientRect();
   sky.triggerBurst(rect.left + rect.width / 2, rect.top + rect.height * 0.48);
 
-  // Stage 1 (460ms): envelope slides down & dissolves; tree view mounts and begins spiral light-up
+  // Stage 1 (540ms): satin bow unties, seal dissolves, flap hinges open, envelope slides down;
+  // tree view mounts and spirals smoothly to progress = 1 over 680ms (total ~1.25s <= 2.5s)
   const t1 = window.setTimeout(() => {
     envelopeCard.classList.add('is-leaving');
     viewTree.hidden = false;
     viewTree.classList.add('is-visible');
 
-    // Mount vertical handwritten columns aligned to the right-shifted tree canvas
+    // Mount vertical handwritten columns aligned to the centered tree canvas
     renderCurrentTree(0.02);
 
-    // Run smooth 60fps reveal animation (0 -> 1 over 700ms) settling on exact progress = 1
+    // Run smooth 60fps reveal animation (0 -> 1 over 680ms) settling on exact progress = 1
     const start = performance.now();
-    const duration = 700;
+    const duration = 680;
     const step = (now) => {
       const elapsed = now - start;
       const raw = Math.min(1, elapsed / duration);
@@ -527,7 +654,7 @@ function openEnvelopeToTree() {
       }
     };
     revealRafId = requestAnimationFrame(step);
-  }, 460);
+  }, 540);
 
   openingTimers.push(t1);
 }
@@ -623,6 +750,34 @@ function bindEvents() {
     saveDraftSafe();
   });
 
+  if (btnCustomColor) {
+    btnCustomColor.addEventListener('click', () => {
+      selectPaletteChoice('custom');
+      saveDraftSafe();
+    });
+  }
+
+  const handleSliderInput = () => {
+    customHsl = {
+      h: Math.max(0, Math.min(360, Math.round(Number(sliderHue.value) || 0))),
+      s: Math.max(0, Math.min(100, Math.round(Number(sliderSat.value) || 0))),
+      l: Math.max(0, Math.min(100, Math.round(Number(sliderLight.value) || 0))),
+    };
+    if (selectedPaletteChoice !== 'custom') {
+      selectPaletteChoice('custom');
+    } else {
+      syncCustomPickerUi({ applyTheme: true });
+    }
+    saveDraftSafe();
+  };
+
+  for (const slider of [sliderHue, sliderSat, sliderLight]) {
+    if (slider) {
+      slider.addEventListener('input', handleSliderInput);
+      slider.addEventListener('change', handleSliderInput);
+    }
+  }
+
   composeForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const trimmedName = inputName.value.trim();
@@ -636,7 +791,7 @@ function bindEvents() {
     const card = buildCardPayload({
       name: trimmedName,
       blessing: inputBlessing.value,
-      paletteChoice: selectedPaletteChoice,
+      paletteChoice: getEffectivePaletteChoice(),
       fontChoice: selectedFontChoice,
       orderChoice: selectedOrderChoice,
     });
@@ -723,6 +878,7 @@ function init() {
   buildPaletteButtons();
   buildFontButtons();
   buildOrderButtons();
+  syncCustomPickerUi({ applyTheme: false });
   selectPaletteChoice(DEFAULT_PALETTE_ID);
   selectFontChoice(DEFAULT_FONT_ID, { loadFont: false });
   selectOrderChoice(DEFAULT_COLUMN_ORDER);

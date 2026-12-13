@@ -59,7 +59,72 @@
               <span id="palette-caption" class="palette-caption">粉晶星尘</span>
             </div>
             <div id="palette-grid" class="palette-grid" role="radiogroup" aria-label="选择圣诞树配色">
-              <!-- Populated deterministically by app.js -->
+              <!-- Populated deterministically by app.js (5 presets + random) -->
+            </div>
+
+            <!-- Custom RGB/HSL Color Option (below existing presets) -->
+            <button
+              type="button"
+              id="btn-custom-color"
+              class="palette-btn palette-custom-toggle"
+              data-palette-choice="custom"
+              role="radio"
+              aria-checked="false"
+              aria-expanded="false"
+              aria-controls="custom-color-panel"
+            >
+              <span id="custom-color-orb" class="palette-orb is-custom" aria-hidden="true"></span>
+              <span class="custom-toggle-label">定制颜色</span>
+              <span id="custom-toggle-hex" class="custom-toggle-hex">#FF6B9D</span>
+              <svg class="custom-toggle-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+
+            <div id="custom-color-panel" class="custom-color-panel" hidden>
+              <div class="custom-preview-row">
+                <div class="custom-swatch-wrap">
+                  <span id="custom-preview-swatch" class="custom-preview-swatch" aria-hidden="true"></span>
+                  <div class="custom-readout">
+                    <strong id="custom-hex-value" class="custom-hex-value">#FF6B9D</strong>
+                    <span id="custom-rgb-value" class="custom-rgb-value">RGB(255, 107, 157)</span>
+                  </div>
+                </div>
+                <div class="custom-derived-strip" aria-label="自动派生配色层次预览">
+                  <span id="derived-dot-bg" class="derived-dot" title="深色夜空底"></span>
+                  <span id="derived-dot-deep" class="derived-dot" title="树体暗部"></span>
+                  <span id="derived-dot-mid" class="derived-dot" title="树体主光"></span>
+                  <span id="derived-dot-accent" class="derived-dot" title="辅光与丝带高光"></span>
+                  <span id="derived-dot-text" class="derived-dot" title="文字高亮色"></span>
+                </div>
+              </div>
+
+              <div class="custom-sliders">
+                <label class="slider-row" for="slider-hue">
+                  <span class="slider-meta">
+                    <span class="slider-name">色相 (H)</span>
+                    <span id="val-hue" class="slider-val">340°</span>
+                  </span>
+                  <input id="slider-hue" class="color-slider slider-hue" type="range" min="0" max="360" value="340" aria-label="色相" />
+                </label>
+
+                <label class="slider-row" for="slider-sat">
+                  <span class="slider-meta">
+                    <span class="slider-name">饱和度 (S)</span>
+                    <span id="val-sat" class="slider-val">100%</span>
+                  </span>
+                  <input id="slider-sat" class="color-slider slider-sat" type="range" min="0" max="100" value="100" aria-label="饱和度" />
+                </label>
+
+                <label class="slider-row" for="slider-light">
+                  <span class="slider-meta">
+                    <span class="slider-name">亮度 (L)</span>
+                    <span id="val-light" class="slider-val">71%</span>
+                  </span>
+                  <input id="slider-light" class="color-slider slider-light" type="range" min="0" max="100" value="71" aria-label="亮度" />
+                </label>
+              </div>
+              <p class="custom-panel-tip">拖动即可实时预览，系统将自动派生深色夜空、树体层次与高对比文字色</p>
             </div>
           </div>
 
@@ -161,9 +226,17 @@
 
             <!-- Envelope side folds & front pocket -->
             <span class="envelope-back"></span>
-            <span class="envelope-flap"></span>
+            <span class="envelope-flap">
+              <span class="envelope-flap-trim"></span>
+            </span>
             <span class="envelope-front">
-              <span class="envelope-foil-border"></span>
+              <span class="envelope-paper-sheen"></span>
+              <span class="envelope-foil-border">
+                <span class="foil-corner fc-tl">✦</span>
+                <span class="foil-corner fc-tr">✦</span>
+                <span class="foil-corner fc-bl">✦</span>
+                <span class="foil-corner fc-br">✦</span>
+              </span>
               <span class="envelope-stamp">
                 <span class="stamp-star">✦</span>
                 <span class="stamp-text">DEC 25</span>
@@ -174,7 +247,84 @@
               </span>
             </span>
 
-            <!-- Embossed Wax Seal -->
+            <!-- Satin Silk Wrapping Bands (theme-colored, untie on open) -->
+            <span class="envelope-ribbon-v" aria-hidden="true"></span>
+            <span class="envelope-ribbon-h" aria-hidden="true"></span>
+
+            <!-- Sculpted Satin Bow Ribbon (double loops + two swallowtail tails + cushioned knot) -->
+            <span id="envelope-bow" class="envelope-bow" aria-hidden="true">
+              <svg class="envelope-bow-svg" viewBox="0 0 220 130" fill="none">
+                <defs>
+                  <linearGradient id="bowLoopL" x1="110" y1="22" x2="18" y2="74" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="var(--ribbon-deep)" />
+                    <stop offset="28%" stop-color="var(--ribbon-main)" />
+                    <stop offset="56%" stop-color="var(--ribbon-light)" />
+                    <stop offset="84%" stop-color="var(--ribbon-main)" />
+                    <stop offset="100%" stop-color="var(--ribbon-deep)" />
+                  </linearGradient>
+                  <linearGradient id="bowLoopR" x1="110" y1="22" x2="202" y2="74" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="var(--ribbon-deep)" />
+                    <stop offset="28%" stop-color="var(--ribbon-main)" />
+                    <stop offset="56%" stop-color="var(--ribbon-light)" />
+                    <stop offset="84%" stop-color="var(--ribbon-main)" />
+                    <stop offset="100%" stop-color="var(--ribbon-deep)" />
+                  </linearGradient>
+                  <linearGradient id="bowTailL" x1="106" y1="54" x2="46" y2="122" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="var(--ribbon-deep)" />
+                    <stop offset="35%" stop-color="var(--ribbon-main)" />
+                    <stop offset="72%" stop-color="var(--ribbon-light)" />
+                    <stop offset="100%" stop-color="var(--ribbon-main)" />
+                  </linearGradient>
+                  <linearGradient id="bowTailR" x1="114" y1="54" x2="174" y2="122" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="var(--ribbon-deep)" />
+                    <stop offset="35%" stop-color="var(--ribbon-main)" />
+                    <stop offset="72%" stop-color="var(--ribbon-light)" />
+                    <stop offset="100%" stop-color="var(--ribbon-main)" />
+                  </linearGradient>
+                  <linearGradient id="bowKnotGrad" x1="94" y1="36" x2="126" y2="68" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="var(--ribbon-light)" />
+                    <stop offset="48%" stop-color="var(--ribbon-main)" />
+                    <stop offset="100%" stop-color="var(--ribbon-deep)" />
+                  </linearGradient>
+                </defs>
+
+                <!-- Left flowing swallowtail ribbon -->
+                <g class="bow-part bow-tail-left">
+                  <path d="M106 56 C86 70 64 90 42 114 L62 108 L68 124 C83 102 96 82 111 62 Z" fill="url(#bowTailL)" />
+                  <path d="M101 63 C85 77 70 93 56 109" stroke="var(--ribbon-sheen)" stroke-width="2.2" stroke-linecap="round" opacity="0.58" />
+                </g>
+
+                <!-- Right flowing swallowtail ribbon -->
+                <g class="bow-part bow-tail-right">
+                  <path d="M114 56 C134 70 156 90 178 114 L158 108 L152 124 C137 102 124 82 109 62 Z" fill="url(#bowTailR)" />
+                  <path d="M119 63 C135 77 150 93 164 109" stroke="var(--ribbon-sheen)" stroke-width="2.2" stroke-linecap="round" opacity="0.58" />
+                </g>
+
+                <!-- Left sculpted double loop -->
+                <g class="bow-part bow-loop-left">
+                  <path d="M106 48 C78 10 18 14 22 49 C25 79 74 82 106 58 Z" fill="url(#bowLoopL)" />
+                  <path d="M98 51 C78 33 44 37 45 51 C46 63 77 64 98 55 Z" fill="var(--ribbon-deep)" opacity="0.58" />
+                  <path d="M94 39 C72 22 42 25 32 42" stroke="var(--ribbon-sheen)" stroke-width="2.6" stroke-linecap="round" opacity="0.82" />
+                  <path d="M106 48 C78 10 18 14 22 49 C25 79 74 82 106 58 Z" stroke="var(--ribbon-light)" stroke-width="1.1" opacity="0.48" />
+                </g>
+
+                <!-- Right sculpted double loop -->
+                <g class="bow-part bow-loop-right">
+                  <path d="M114 48 C142 10 202 14 198 49 C195 79 146 82 114 58 Z" fill="url(#bowLoopR)" />
+                  <path d="M122 51 C142 33 176 37 175 51 C174 63 143 64 122 55 Z" fill="var(--ribbon-deep)" opacity="0.58" />
+                  <path d="M126 39 C148 22 178 25 188 42" stroke="var(--ribbon-sheen)" stroke-width="2.6" stroke-linecap="round" opacity="0.82" />
+                  <path d="M114 48 C142 10 202 14 198 49 C195 79 146 82 114 58 Z" stroke="var(--ribbon-light)" stroke-width="1.1" opacity="0.48" />
+                </g>
+
+                <!-- Cushioned satin center knot -->
+                <g class="bow-part bow-knot">
+                  <rect x="93" y="38" width="34" height="28" rx="11" fill="url(#bowKnotGrad)" stroke="var(--ribbon-light)" stroke-width="1.1" stroke-opacity="0.5" />
+                  <ellipse cx="107" cy="45" rx="9" ry="3.2" fill="var(--ribbon-sheen)" opacity="0.65" />
+                </g>
+              </svg>
+            </span>
+
+            <!-- Embossed Wax Seal Medallion (nestled harmoniously at the bow heart) -->
             <span class="wax-seal">
               <span class="wax-seal-ring"></span>
               <svg class="wax-seal-icon" viewBox="0 0 24 24" fill="none">

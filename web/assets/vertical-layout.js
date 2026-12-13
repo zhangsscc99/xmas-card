@@ -1,17 +1,24 @@
 /**
- * Single-source-of-truth vertical typography & asymmetric tree layout engine.
+ * Single-source-of-truth vertical typography & full-width centered tree layout engine.
  *
- * Places the handwritten greeting vertically in the left blank space beside the
- * Christmas tree (Column 1: "To <name>", Column 2[+3]: blessing), while shifting
- * and proportioning the Christmas tree to the right with a guaranteed safety gap.
+ * Restores the original generous centered Christmas tree proportion (~94% viewport width,
+ * 367x541px @ 390x844, horizontally centered within ±0%), while overlaying the vertical
+ * handwritten greeting ("To <name>" + blessing) on the upper-left side of the tree with:
+ *   1. Strict non-overlap against the 3 tree subject forbidden zones:
+ *      - topper (tree-top star / heart ornament)
+ *      - trunkAxis (central luminous spine / trunk corridor)
+ *      - giftBase (base gift box & focal light pool)
+ *   2. Feathered nocturnal contrast scrim + soft dark ink shadow guaranteeing
+ *      WCAG 2.1 per-glyph contrast >= 4.5:1 even where text overlaps bright left boughs.
  *
  * Shared identically by:
  *   1. Live H5 tree screen (#tree-canvas + #tree-vertical-text DOM overlay)
  *   2. 1080x1920 high-resolution Canvas 2D PNG poster export
- *   3. Sample sheet generator & Playwright geometric assertions
+ *   3. Comparison sample generator & Playwright geometric/contrast assertions
  */
 
 import { getFontById, getFontStack } from './fonts.js';
+import { hexToRgb } from './palettes.js';
 
 export const COLUMN_ORDERS = [
   {
@@ -102,7 +109,6 @@ export function tokenizeVerticalText(text, { isRecipient = false } = {}) {
   while (idx < src.length) {
     const rest = src.slice(idx);
 
-    // Skip spaces cleanly (add subtle spacer if between words)
     if (/^\s/.test(rest)) {
       if (tokens.length > 0 && !tokens[tokens.length - 1].isPrefix && tokens[tokens.length - 1].type !== 'space') {
         tokens.push({ type: 'space', text: ' ', display: ' ', isLatin: false });
@@ -111,7 +117,6 @@ export function tokenizeVerticalText(text, { isRecipient = false } = {}) {
       continue;
     }
 
-    // Match contiguous ASCII Latin / digit run
     const latinMatch = rest.match(LATIN_RUN_RE);
     if (latinMatch) {
       const run = latinMatch[0];
@@ -126,12 +131,10 @@ export function tokenizeVerticalText(text, { isRecipient = false } = {}) {
       continue;
     }
 
-    // Read one full Unicode code point (handles surrogate pairs / emoji safely)
     const cp = src.codePointAt(idx);
     const ch = String.fromCodePoint(cp);
     idx += ch.length;
 
-    // Normalize curly/straight quotes into vertical corner brackets visually
     if (ch === '“' || (ch === '"' && openDoubleQuote)) {
       openDoubleQuote = false;
       tokens.push({ type: 'rotated-punct', text: ch, display: '「', isLatin: false });
@@ -166,7 +169,6 @@ export function tokenizeVerticalText(text, { isRecipient = false } = {}) {
     tokens.push({ type: 'upright', text: ch, display: ch, isLatin: false });
   }
 
-  // Trim trailing space token
   while (tokens.length > 0 && tokens[tokens.length - 1].type === 'space') {
     tokens.pop();
   }
@@ -210,14 +212,23 @@ function measureColumnTokens(tokens, fontSize, measureLatinWidth) {
 }
 
 /**
- * Compute complete deterministic layout for both the left vertical text block
- * and the right-shifted Christmas tree.
- *
- * Guarantees:
- *   1. textBox is strictly inside textZone (with >= leftMargin from left edge)
- *   2. treeBox is strictly inside treeZone (with >= rightMargin from right edge)
- *   3. treeBox.left - textBox.right >= minGap (strictly non-overlapping AABBs)
- *   4. All columns fit inside [textZone.top, textZone.bottom] even for 16-char name + 40-char blessing
+ * Axis-aligned bounding box intersection check (returns true if strictly overlapping).
+ */
+export function rectsOverlap(a, b, tolerance = 0) {
+  return (
+    a.left < b.right - tolerance &&
+    a.right > b.left + tolerance &&
+    a.top < b.bottom - tolerance &&
+    a.bottom > b.top + tolerance
+  );
+}
+
+/**
+ * Compute complete deterministic layout for:
+ *   - Full-size centered Christmas tree (>= 92% width, default 94% matching original 367x541 @ 390x844)
+ *   - 3 explicit tree subject forbidden zones (topper, trunkAxis, giftBase)
+ *   - Left-side overlaid vertical handwritten text columns strictly clear of all 3 forbidden zones
+ *   - Per-glyph bounding cells for WCAG 2.1 contrast measurement & scrim placement
  */
 export function computeCardLayout({
   width,
@@ -245,101 +256,118 @@ export function computeCardLayout({
 
   const scale = stageW / 390;
 
-  // Horizontal & vertical zones
-  let leftMargin;
-  let rightMargin;
-  let minGap;
-  let textZone;
-  let treeZone;
+  // ---- 1. Centered Full-Scale Tree Geometry (restoring original 94% width / 367x541 @ 390x844) ----
+  const treeCx = stageX + stageW * 0.5;
+  const targetWidthRatio = isPoster ? 0.935 : 0.94; // >= 92%, original = 94% (367/390)
+  const targetTreeBoxW = stageW * targetWidthRatio;
+  // Tree outer silhouette + halo fits within ±1.22 * maxW (treeBox.width = 2.44 * maxW)
+  const maxHalfW = stageW * 0.485;
+  const maxW = targetTreeBoxW / 2.44;
 
-  if (isPoster) {
-    // 1080x1920 poster with inner editorial frame at [60..1020, 60..1860]
-    leftMargin = 82;
-    rightMargin = 76;
-    minGap = 44;
-    textZone = {
-      left: 82,
-      right: 382,
-      top: 210,
-      bottom: 1690,
-      width: 300,
-      height: 1480,
-    };
-    treeZone = {
-      left: 426,
-      right: 1004,
-      top: 215,
-      bottom: 1715,
-      width: 578,
-      height: 1500,
-    };
-  } else {
-    leftMargin = Math.max(16, Math.round(stageW * 0.044));
-    rightMargin = Math.max(12, Math.round(stageW * 0.028));
-    minGap = Math.max(16, Math.round(stageW * 0.041));
+  // Height follows original proportion (541 / 367 ≈ 1.474 total height-to-width; treeH ≈ 439 @ 390x844)
+  const topSafeTree = isPoster ? 220 : Math.max(82, Math.round(stageH * 0.10));
+  const bottomSafeTree = isPoster ? 1715 : stageH - Math.max(114, Math.round(stageH * 0.135));
+  const usableTreeH = bottomSafeTree - topSafeTree;
 
-    const topSafe = Math.max(88, Math.round(stageH * 0.106));
-    const bottomReserved = Math.max(108, Math.round(stageH * 0.13));
-    const bottomSafe = stageH - bottomReserved;
-
-    const textLeft = stageX + leftMargin;
-    const textRight = stageX + Math.round(stageW * 0.346);
-    textZone = {
-      left: textLeft,
-      right: textRight,
-      top: topSafe,
-      bottom: bottomSafe,
-      width: textRight - textLeft,
-      height: bottomSafe - topSafe,
-    };
-
-    const treeLeft = textRight + minGap;
-    const treeRight = stageX + stageW - rightMargin;
-    const treeTop = topSafe - Math.round(stageH * 0.01);
-    const treeBottom = bottomSafe - Math.round(stageH * 0.004);
-    treeZone = {
-      left: treeLeft,
-      right: treeRight,
-      top: treeTop,
-      bottom: treeBottom,
-      width: treeRight - treeLeft,
-      height: treeBottom - treeTop,
-    };
-  }
-
-  // ---- Tree geometry strictly bounded inside treeZone ----
-  const treeCx = (treeZone.left + treeZone.right) / 2;
-  const treeHalfW = treeZone.width / 2;
-  // Tree outer silhouette + stardust halo fits within 1.20 * maxW; keep slight headroom (1.22)
-  const maxAllowedW = treeHalfW / 1.22;
   const normAspect = Math.max(0, Math.min(1, (modelAspect - 0.61) / 0.11));
-  const maxW = maxAllowedW * (0.91 + 0.09 * normAspect);
-
-  // Tall graceful pine tree using full vertical breathing room
-  const usableTreeH = treeZone.height;
-  const treeH = Math.min(usableTreeH / 1.23, maxW * 5.45);
-  const topperPad = treeH * 0.125;
-  const basePad = treeH * 0.105;
+  const desiredTreeH = (isPoster ? stageW * 1.11 : stageW * 1.125) * (0.985 + 0.03 * (1 - normAspect));
+  const treeH = Math.min(usableTreeH / 1.234, desiredTreeH);
+  const topperPad = treeH * 0.128;
+  const basePad = treeH * 0.106;
   const totalTreeSpan = treeH + topperPad + basePad;
-  const apexY = treeZone.top + topperPad + Math.max(0, (usableTreeH - totalTreeSpan) * 0.44);
+
+  const apexY = topSafeTree + topperPad + Math.max(0, (usableTreeH - totalTreeSpan) * 0.42);
+  const baseY = apexY + treeH;
 
   const treeBox = {
-    left: treeCx - maxW * 1.2,
-    right: treeCx + maxW * 1.2,
+    left: treeCx - maxW * 1.22,
+    right: treeCx + maxW * 1.22,
     top: apexY - topperPad,
-    bottom: apexY + treeH + basePad,
-    width: maxW * 2.4,
+    bottom: baseY + basePad,
+    width: maxW * 2.44,
     height: totalTreeSpan,
   };
 
-  // ---- Vertical text columns inside textZone ----
+  const treeWidthRatio = treeBox.width / stageW;
+  const treeCenterOffsetRatio = Math.abs(treeCx - (stageX + stageW * 0.5)) / stageW;
+
+  const treeZone = {
+    left: stageX + Math.round(stageW * (1 - targetWidthRatio) * 0.5),
+    right: stageX + stageW - Math.round(stageW * (1 - targetWidthRatio) * 0.5),
+    top: topSafeTree,
+    bottom: bottomSafeTree,
+    width: targetTreeBoxW,
+    height: usableTreeH,
+  };
+
+  // ---- 2. Explicit Tree Key-Subject Forbidden Zones (never occluded by vertical text) ----
+  const topperRadius = treeH * 0.056;
+  const topperCenterY = apexY - topperRadius * 0.92;
+  const forbiddenZones = {
+    topper: {
+      id: 'topper',
+      label: '树顶星/顶饰禁区',
+      left: treeCx - topperRadius * 1.45,
+      right: treeCx + topperRadius * 1.45,
+      top: topperCenterY - topperRadius * 1.35,
+      bottom: apexY + topperRadius * 0.45,
+    },
+    trunkAxis: {
+      id: 'trunkAxis',
+      label: '树干中轴禁区',
+      left: treeCx - maxW * 0.24,
+      right: treeCx + maxW * 0.24,
+      top: apexY,
+      bottom: baseY,
+    },
+    giftBase: {
+      id: 'giftBase',
+      label: '底座礼物盒禁区',
+      left: treeCx - maxW * 0.40,
+      right: treeCx + maxW * 0.40,
+      top: baseY - treeH * 0.05,
+      bottom: baseY + basePad,
+    },
+  };
+
+  // ---- 3. Left-Overlay Vertical Text Zone (strictly clear of topper, trunkAxis, and giftBase) ----
+  const leftMargin = isPoster ? 72 : Math.max(14, Math.round(stageW * 0.038));
+  const rightMargin = isPoster ? 72 : Math.max(12, Math.round(stageW * 0.03));
+  const minSubjectGap = isPoster ? 20 : Math.max(8, Math.round(stageW * 0.022));
+
+  const hardRightLimit =
+    Math.min(
+      forbiddenZones.topper.left,
+      forbiddenZones.trunkAxis.left,
+      forbiddenZones.giftBase.left
+    ) - minSubjectGap;
+
+  const textLeft = stageX + leftMargin;
+  const preferredTextRight = stageX + Math.round(stageW * 0.326);
+  const textRight = Math.min(preferredTextRight, Math.floor(hardRightLimit));
+
+  const textTop = isPoster ? 218 : Math.max(86, Math.round(stageH * 0.104));
+  const textBottom = Math.min(
+    Math.floor(forbiddenZones.giftBase.top - 10 * scale),
+    isPoster ? 1500 : stageH - Math.max(122, Math.round(stageH * 0.145))
+  );
+
+  const textZone = {
+    left: textLeft,
+    right: textRight,
+    top: textTop,
+    bottom: textBottom,
+    width: Math.max(80 * scale, textRight - textLeft),
+    height: Math.max(240 * scale, textBottom - textTop),
+  };
+
+  // ---- 4. Vertical Text Columns Inside textZone ----
   const blessingParts = splitBlessingColumns(safeBlessing);
   const numBlessCols = blessingParts.length;
 
   const recipientTokens = tokenizeVerticalText(safeName, { isRecipient: true });
   const blessingTokenLists = blessingParts.map((part, idx) => {
     const tks = tokenizeVerticalText(part, { isRecipient: false });
-    // Frame the blessing gracefully with traditional vertical corner quotes
     if (idx === 0) {
       tks.unshift({ type: 'rotated-punct', text: '', display: '「', isLatin: false, isDecorQuote: true });
     }
@@ -349,23 +377,20 @@ export function computeCardLayout({
     return tks;
   });
 
-  // Base font sizes scaled to stage width
-  let recFontSize = (numBlessCols === 1 ? 24.5 : 22.5) * scale;
-  let blessFontSize = (numBlessCols === 1 ? 19.0 : 16.8) * scale;
+  let recFontSize = (numBlessCols === 1 ? 24.0 : 21.6) * scale;
+  let blessFontSize = (numBlessCols === 1 ? 18.6 : 16.2) * scale;
 
-  const colTopMargin = 8 * scale;
+  const colTopMargin = 10 * scale;
   const colBottomMargin = 8 * scale;
   const maxColH = Math.max(180 * scale, textZone.height - colTopMargin - colBottomMargin);
 
-  // Fit recipient column height cleanly inside maxColH
   let recMeasure = measureColumnTokens(recipientTokens, recFontSize, measureLatinWidth);
   if (recMeasure.total > maxColH) {
     recFontSize = recFontSize * (maxColH / recMeasure.total) * 0.96;
     recMeasure = measureColumnTokens(recipientTokens, recFontSize, measureLatinWidth);
   }
 
-  // Fit all blessing columns cleanly inside maxColH (with gentle step-down room when short)
-  const desiredBlessStepDown = 26 * scale;
+  const desiredBlessStepDown = 24 * scale;
   let blessStepDown = desiredBlessStepDown;
   let blessMeasures = blessingTokenLists.map((tks) =>
     measureColumnTokens(tks, blessFontSize, measureLatinWidth)
@@ -373,7 +398,6 @@ export function computeCardLayout({
   let maxBlessH = Math.max(...blessMeasures.map((m) => m.total));
 
   if (maxBlessH + blessStepDown > maxColH) {
-    // First reduce step-down offset before shrinking font size
     blessStepDown = Math.max(0, maxColH - maxBlessH);
   }
   if (maxBlessH > maxColH) {
@@ -385,16 +409,15 @@ export function computeCardLayout({
     blessStepDown = Math.max(0, Math.min(desiredBlessStepDown, maxColH - maxBlessH));
   }
 
-  // Compute column widths & horizontal spacing, shrinking gently if > textZone.width
-  let recColW = Math.max(recFontSize * 1.24, 24 * scale);
-  let blessColW = Math.max(blessFontSize * 1.22, 18 * scale);
-  let mainGap = (numBlessCols === 1 ? 14 : 11) * scale;
-  let subGap = 8.5 * scale;
+  let recColW = Math.max(recFontSize * 1.22, 23 * scale);
+  let blessColW = Math.max(blessFontSize * 1.2, 17.5 * scale);
+  let mainGap = (numBlessCols === 1 ? 13 : 9.5) * scale;
+  let subGap = 7.5 * scale;
 
   const computeTotalW = () =>
     recColW + mainGap + numBlessCols * blessColW + Math.max(0, numBlessCols - 1) * subGap;
 
-  const maxAllowedGroupW = textZone.width - 4 * scale;
+  const maxAllowedGroupW = textZone.width - 2 * scale;
   let totalGroupW = computeTotalW();
   if (totalGroupW > maxAllowedGroupW) {
     const ratio = maxAllowedGroupW / totalGroupW;
@@ -412,26 +435,21 @@ export function computeCardLayout({
     totalGroupW = computeTotalW();
   }
 
-  // Vertically balance the calligraphy block beside the upper-middle tree boughs
+  // Anchor slightly higher in the upper-left dark sky beside the tree spire (22% top weight)
+  // so most glyphs rest over calm nocturnal sky and only the graceful tail meets outer left boughs.
   const blockContentH = Math.max(recMeasure.total, blessStepDown + maxBlessH);
   const extraV = Math.max(0, maxColH - blockContentH);
-  // Slight top-weighted editorial balance (34% top, 66% bottom)
-  const blockStartY = textZone.top + colTopMargin + extraV * 0.34;
+  const blockStartY = textZone.top + colTopMargin + extraV * 0.22;
 
-  // Horizontally place column group inside textZone
   const extraH = Math.max(0, textZone.width - totalGroupW);
-  // In RTL (To xx on right), nudge slightly toward the tree; in LTR, center cleanly
   const groupLeft =
     order === 'rtl'
-      ? Math.min(textZone.right - totalGroupW - 2 * scale, textZone.left + extraH * 0.62)
-      : textZone.left + extraH * 0.44;
+      ? textZone.left + extraH * 0.36
+      : textZone.left + extraH * 0.28;
   const clampedGroupLeft = Math.max(textZone.left, Math.min(textZone.right - totalGroupW, groupLeft));
 
-  // Build ordered logical columns with exact pixel coordinates
   const columns = [];
   if (order === 'rtl') {
-    // Traditional Chinese vertical order (Right -> Left):
-    // Rightmost: Recipient ("To xx"), then Blessing Col 1 to its left, then Blessing Col 2 further left
     let cursorRight = clampedGroupLeft + totalGroupW;
 
     const recLeft = cursorRight - recColW;
@@ -472,8 +490,6 @@ export function computeCardLayout({
       cursorRight = colLeft - subGap;
     }
   } else {
-    // Modern Left -> Right variant:
-    // Leftmost: Recipient ("To xx"), then Blessing Col 1 to its right, then Blessing Col 2 further right
     let cursorLeft = clampedGroupLeft;
 
     columns.push({
@@ -513,7 +529,6 @@ export function computeCardLayout({
     }
   }
 
-  // Exact bounding box of all rendered text columns
   const textBox = {
     left: Math.min(...columns.map((c) => c.x)),
     right: Math.max(...columns.map((c) => c.x + c.width)),
@@ -523,7 +538,40 @@ export function computeCardLayout({
   textBox.width = textBox.right - textBox.left;
   textBox.height = textBox.bottom - textBox.top;
 
-  const horizontalGap = treeBox.left - textBox.right;
+  // Build exact per-glyph bounding cells for WCAG 2.1 per-character contrast verification
+  const glyphCells = [];
+  for (const col of columns) {
+    let cursorY = col.y;
+    for (let i = 0; i < col.tokens.length; i++) {
+      const tk = col.tokens[i];
+      const adv = col.advances[i];
+      if (tk.type !== 'space') {
+        glyphCells.push({
+          char: tk.display,
+          tokenType: tk.type,
+          isPrefix: Boolean(tk.isPrefix),
+          isDecorQuote: Boolean(tk.isDecorQuote),
+          role: col.role,
+          colId: col.id,
+          x: col.x,
+          y: cursorY,
+          width: col.width,
+          height: adv,
+          cx: col.cx,
+          cy: cursorY + adv * 0.5,
+        });
+      }
+      cursorY += adv;
+    }
+  }
+
+  // Clearance from textBox to the nearest forbidden subject zone
+  const subjectClearance = {
+    topperX: forbiddenZones.topper.left - textBox.right,
+    trunkAxisX: forbiddenZones.trunkAxis.left - textBox.right,
+    giftBaseX: forbiddenZones.giftBase.left - textBox.right,
+    giftBaseY: forbiddenZones.giftBase.top - textBox.bottom,
+  };
 
   return {
     mode,
@@ -534,7 +582,7 @@ export function computeCardLayout({
     stage: { x: stageX, y: stageY, width: stageW, height: stageH },
     leftMargin,
     rightMargin,
-    minGap,
+    minSubjectGap,
     textZone,
     treeZone,
     treeLayout: {
@@ -542,16 +590,75 @@ export function computeCardLayout({
       apexY,
       treeH,
       maxW,
-      maxHalfW: treeHalfW,
+      maxHalfW,
     },
     treeBox,
+    treeWidthRatio,
+    treeCenterOffsetRatio,
+    forbiddenZones,
+    subjectClearance,
     textBox,
-    horizontalGap,
     columns,
+    glyphCells,
     recipientFontSize: recFontSize,
     blessingFontSize: blessFontSize,
     blessingColumnCount: numBlessCols,
   };
+}
+
+/**
+ * Draw a soft, multi-layered feathered twilight scrim strictly behind the vertical text region.
+ *
+ * - On live #tree-canvas (transparent backdrop): uses `source-atop` so transparent sky pixels
+ *   remain untouched while any glowing tree boughs passing behind the text are smoothly dimmed
+ *   by ~81% toward `palette.bgBottom`, guaranteeing per-glyph WCAG 2.1 contrast >= 4.5:1 even
+ *   over peak neon highlights without leaving any hard rectangular cutout.
+ * - On 1080x1920 opaque poster canvas: uses `source-over` to softly dim both boughs and stars
+ *   behind the calligraphy identically.
+ */
+export function drawTextReadabilityScrim(ctx, layout, palette, { mode = 'live' } = {}) {
+  const { textBox, scale, forbiddenZones } = layout;
+  const bgRgb = hexToRgb(palette.bgBottom || '#050309') || [5, 3, 9];
+  const [br, bg, bb] = bgRgb;
+
+  // Never let the outer feather encroach into the central trunk axis
+  const maxFeatherRight = Math.min(
+    forbiddenZones.trunkAxis.left - 4 * scale,
+    forbiddenZones.topper.left - 4 * scale
+  );
+
+  // 7 nested soft-feathered rounded capsules:
+  // Cumulative opacity inside textBox = 1 - prod(1 - a_k) ≈ 0.825 (~82.5% dim),
+  // tapering organically to 0% outward over ~28*scale px with zero visible edges.
+  const layers = [
+    { padX: 24 * scale, padY: 28 * scale, alpha: 0.11 },
+    { padX: 19 * scale, padY: 22 * scale, alpha: 0.14 },
+    { padX: 14 * scale, padY: 17 * scale, alpha: 0.18 },
+    { padX: 10 * scale, padY: 13 * scale, alpha: 0.22 },
+    { padX: 6.5 * scale, padY: 9 * scale, alpha: 0.26 },
+    { padX: 3.5 * scale, padY: 5.5 * scale, alpha: 0.30 },
+    { padX: 1.5 * scale, padY: 3 * scale, alpha: 0.34 },
+  ];
+
+  ctx.save();
+  ctx.globalCompositeOperation = mode === 'live' ? 'source-atop' : 'source-over';
+
+  for (const layer of layers) {
+    const left = Math.max(0, textBox.left - layer.padX);
+    const right = Math.min(maxFeatherRight, textBox.right + layer.padX);
+    const top = Math.max(0, textBox.top - layer.padY - 12 * scale);
+    const bottom = Math.min(layout.height, textBox.bottom + layer.padY);
+    const w = Math.max(4, right - left);
+    const h = Math.max(4, bottom - top);
+    const radius = Math.min(w * 0.45, 22 * scale + layer.padX * 0.6);
+
+    ctx.fillStyle = `rgba(${br}, ${bg}, ${bb}, ${layer.alpha})`;
+    ctx.beginPath();
+    ctx.roundRect(left, top, w, h, radius);
+    ctx.fill();
+  }
+
+  ctx.restore();
 }
 
 /**
@@ -564,16 +671,22 @@ export function drawVerticalTextOnCanvas(ctx, layout, card, palette) {
     ? `"${font.enPartner.family}", "${font.family}", ${font.fallback}`
     : stack;
 
-  // Delicate decorative hairline accent beside the recipient column (stationery cue)
+  const mainColor = palette.textMain || '#ffffff';
+  const blessColor = palette.textBlessing || '#fff9fc';
+  const prefixColor = palette.accent || palette.uiAccent || '#ffd8f0';
+
+  // Delicate decorative hairline star above recipient column
   const recCol = layout.columns.find((c) => c.role === 'recipient');
   if (recCol) {
     ctx.save();
-    const starY = recCol.y - 26 * layout.scale;
+    const starY = recCol.y - 24 * layout.scale;
     ctx.fillStyle = palette.uiAccent;
-    ctx.globalAlpha = 0.85;
+    ctx.globalAlpha = 0.9;
     ctx.font = `400 ${Math.round(13 * layout.scale)}px "PingFang SC", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 8 * layout.scale;
     ctx.fillText('✦', recCol.cx, starY);
     ctx.restore();
   }
@@ -586,63 +699,74 @@ export function drawVerticalTextOnCanvas(ctx, layout, card, palette) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    if (isRec) {
-      ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = palette.aura;
-      ctx.shadowBlur = 18 * layout.scale;
-    } else {
-      ctx.fillStyle = 'rgba(255, 250, 255, 0.94)';
-      ctx.shadowColor = `rgba(${palette.foliageMid[0]}, ${palette.foliageMid[1]}, ${palette.foliageMid[2]}, 0.42)`;
-      ctx.shadowBlur = 10 * layout.scale;
-    }
-
-    let cursorY = col.y;
-    for (let i = 0; i < col.tokens.length; i++) {
-      const tk = col.tokens[i];
-      const adv = col.advances[i];
-      const cy = cursorY + adv * 0.5;
-      cursorY += adv;
-
-      if (tk.type === 'space') continue;
-
-      if (tk.type === 'tcy') {
-        const tcySize = tk.isPrefix ? fontSize * 0.92 : fontSize * 0.84;
-        ctx.save();
-        ctx.font = `400 ${tcySize.toFixed(2)}px ${enStack}`;
-        if (tk.isPrefix) {
-          ctx.fillStyle = palette.accent;
-        }
-        ctx.fillText(tk.display, col.cx, cy);
-        ctx.restore();
-      } else if (tk.type === 'upright-latin') {
-        ctx.font = `400 ${(fontSize * 0.96).toFixed(2)}px ${enStack}`;
-        ctx.fillText(tk.display, col.cx, cy);
-      } else if (tk.type === 'rotated-latin') {
-        ctx.save();
-        ctx.translate(col.cx, cy);
-        ctx.rotate(Math.PI / 2);
-        ctx.font = `400 ${(fontSize * 0.94).toFixed(2)}px ${enStack}`;
-        ctx.fillText(tk.display, 0, 0);
-        ctx.restore();
-      } else if (tk.type === 'corner-punct') {
-        ctx.font = `400 ${fontSize.toFixed(2)}px ${stack}`;
-        ctx.fillText(tk.display, col.cx + fontSize * 0.28, cy - fontSize * 0.24);
-      } else if (tk.type === 'rotated-punct') {
-        ctx.save();
-        ctx.translate(col.cx, cy);
-        ctx.rotate(Math.PI / 2);
-        ctx.font = `400 ${fontSize.toFixed(2)}px ${stack}`;
-        if (tk.isDecorQuote) {
-          ctx.globalAlpha = 0.72;
-        }
-        ctx.fillText(tk.display, 0, 0);
-        ctx.restore();
+    // Two-pass painting: crisp dark drop shadow first for ink separation, then luminous glyph fill
+    const drawGlyphs = (shadowPass) => {
+      ctx.save();
+      if (shadowPass) {
+        ctx.fillStyle = isRec ? mainColor : blessColor;
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+        ctx.shadowBlur = 10 * layout.scale;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 1.5 * layout.scale;
       } else {
-        ctx.font = `400 ${fontSize.toFixed(2)}px ${stack}`;
-        ctx.fillText(tk.display, col.cx, cy);
+        ctx.fillStyle = isRec ? mainColor : blessColor;
+        ctx.shadowColor = isRec
+          ? palette.aura
+          : `rgba(${palette.foliageMid[0]}, ${palette.foliageMid[1]}, ${palette.foliageMid[2]}, 0.38)`;
+        ctx.shadowBlur = (isRec ? 16 : 9) * layout.scale;
       }
-    }
 
+      let cursorY = col.y;
+      for (let i = 0; i < col.tokens.length; i++) {
+        const tk = col.tokens[i];
+        const adv = col.advances[i];
+        const cy = cursorY + adv * 0.5;
+        cursorY += adv;
+
+        if (tk.type === 'space') continue;
+
+        if (tk.type === 'tcy') {
+          const tcySize = tk.isPrefix ? fontSize * 0.92 : fontSize * 0.84;
+          ctx.save();
+          ctx.font = `400 ${tcySize.toFixed(2)}px ${enStack}`;
+          if (tk.isPrefix) {
+            ctx.fillStyle = prefixColor;
+          }
+          ctx.fillText(tk.display, col.cx, cy);
+          ctx.restore();
+        } else if (tk.type === 'upright-latin') {
+          ctx.font = `400 ${(fontSize * 0.96).toFixed(2)}px ${enStack}`;
+          ctx.fillText(tk.display, col.cx, cy);
+        } else if (tk.type === 'rotated-latin') {
+          ctx.save();
+          ctx.translate(col.cx, cy);
+          ctx.rotate(Math.PI / 2);
+          ctx.font = `400 ${(fontSize * 0.94).toFixed(2)}px ${enStack}`;
+          ctx.fillText(tk.display, 0, 0);
+          ctx.restore();
+        } else if (tk.type === 'corner-punct') {
+          ctx.font = `400 ${fontSize.toFixed(2)}px ${stack}`;
+          ctx.fillText(tk.display, col.cx + fontSize * 0.28, cy - fontSize * 0.24);
+        } else if (tk.type === 'rotated-punct') {
+          ctx.save();
+          ctx.translate(col.cx, cy);
+          ctx.rotate(Math.PI / 2);
+          ctx.font = `400 ${fontSize.toFixed(2)}px ${stack}`;
+          if (tk.isDecorQuote) {
+            ctx.globalAlpha = 0.85;
+          }
+          ctx.fillText(tk.display, 0, 0);
+          ctx.restore();
+        } else {
+          ctx.font = `400 ${fontSize.toFixed(2)}px ${stack}`;
+          ctx.fillText(tk.display, col.cx, cy);
+        }
+      }
+      ctx.restore();
+    };
+
+    drawGlyphs(true);
+    drawGlyphs(false);
     ctx.restore();
   }
 }
@@ -662,7 +786,6 @@ export function renderVerticalTextToDom(containerEl, layout, card) {
   containerEl.dataset.order = layout.order;
   containerEl.dataset.blessingCols = String(layout.blessingColumnCount);
 
-  // Position container strictly around textBox (or stage) with absolute children
   containerEl.style.left = `${layout.textBox.left.toFixed(2)}px`;
   containerEl.style.top = `${layout.textBox.top.toFixed(2)}px`;
   containerEl.style.width = `${layout.textBox.width.toFixed(2)}px`;
@@ -671,7 +794,6 @@ export function renderVerticalTextToDom(containerEl, layout, card) {
   const originX = layout.textBox.left;
   const originY = layout.textBox.top;
 
-  // Create semantic wrapper for recipient column (#tree-recipient) and blessing columns (#tree-blessing)
   const recipientCol = layout.columns.find((c) => c.role === 'recipient');
   const blessingCols = layout.columns.filter((c) => c.role === 'blessing');
 
@@ -723,7 +845,6 @@ export function renderVerticalTextToDom(containerEl, layout, card) {
   };
 
   if (recipientCol) {
-    // Tiny star flourish above recipient column (sibling so #tree-recipient text & bounds stay pure)
     const star = document.createElement('span');
     star.className = 'v-star-mark';
     star.setAttribute('aria-hidden', 'true');

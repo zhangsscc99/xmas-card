@@ -1,12 +1,19 @@
 /**
  * Stateless URL query encoder/decoder.
- * Encodes recipient name, blessing, color palette, font, vertical column order, and random seed
- * directly in URL search params.
+ * Encodes recipient name, blessing, color palette (preset or custom HEX), font,
+ * vertical column order, and random seed directly in URL search params.
  * Zero backend and zero localStorage dependency for restoring shared cards.
  */
 
 import { DEFAULT_FONT_ID, FONT_MAP, resolveFontId } from './fonts.js';
-import { PALETTE_MAP, pickDefaultBlessing, resolvePaletteId } from './palettes.js';
+import {
+  DEFAULT_PALETTE_ID,
+  PALETTE_MAP,
+  makeCustomPaletteId,
+  parseCustomPaletteId,
+  pickDefaultBlessing,
+  resolvePaletteId,
+} from './palettes.js';
 import { createPrngFromString, generateRandomSeed } from './prng.js';
 import { DEFAULT_COLUMN_ORDER, normalizeColumnOrder } from './vertical-layout.js';
 
@@ -26,13 +33,23 @@ function sanitizeSeed(raw) {
   return cleaned;
 }
 
+function canonicalPaletteParam(paletteId) {
+  if (typeof paletteId === 'string') {
+    const clean = paletteId.trim().toLowerCase();
+    if (PALETTE_MAP[clean]) return clean;
+    const customHex = parseCustomPaletteId(clean);
+    if (customHex) return makeCustomPaletteId(customHex);
+  }
+  return DEFAULT_PALETTE_ID;
+}
+
 /**
  * Normalize raw form input into a fully deterministic card payload.
  */
 export function buildCardPayload({
   name,
   blessing = '',
-  paletteChoice = 'rose',
+  paletteChoice = DEFAULT_PALETTE_ID,
   fontChoice = DEFAULT_FONT_ID,
   orderChoice = DEFAULT_COLUMN_ORDER,
   seed = '',
@@ -64,12 +81,13 @@ export function buildCardPayload({
 
 /**
  * Encode card payload to a relative query string: ?n=...&m=...&c=...&f=...&d=...&s=...
+ * Supports both preset palette IDs (rose/emerald/...) and custom color IDs (custom-rrggbb).
  */
 export function encodeCardToSearch(card) {
   const params = new URLSearchParams();
   params.set('n', clampText(card.name, MAX_NAME_LEN));
   params.set('m', clampText(card.blessing, MAX_BLESSING_LEN));
-  params.set('c', PALETTE_MAP[card.palette] ? card.palette : 'rose');
+  params.set('c', canonicalPaletteParam(card.palette));
   params.set('f', FONT_MAP[card.font] ? card.font : DEFAULT_FONT_ID);
   params.set('d', normalizeColumnOrder(card.order));
   params.set('s', sanitizeSeed(card.seed) || 'xmas2026');
@@ -87,6 +105,7 @@ export function buildShareUrl(card, loc = window.location) {
 /**
  * Parse card payload from URL search string.
  * Returns null if no shared card is encoded in the URL.
+ * Invalid / out-of-range palette values safely fall back to the default preset without errors.
  */
 export function parseCardFromSearch(search = window.location.search) {
   const params = new URLSearchParams(search);
@@ -99,7 +118,15 @@ export function parseCardFromSearch(search = window.location.search) {
   const rawSeed = sanitizeSeed(params.get('s') || '');
   // Deterministic fallback seed if someone crafts a minimal URL with only ?n=...
   const seed = rawSeed || `u_${name}`;
-  const rawPalette = (params.get('c') || 'random').trim().toLowerCase();
+
+  let rawPalette = (params.get('c') || 'random').trim().toLowerCase();
+  // Also tolerate ?c=custom&hex=ff6b9d crafted links cleanly
+  if (rawPalette === 'custom') {
+    const rawHex = params.get('hex') || params.get('h') || '';
+    const customHex = parseCustomPaletteId(`custom-${rawHex.replace(/^#/, '')}`);
+    rawPalette = customHex ? makeCustomPaletteId(customHex) : 'invalid-custom';
+  }
+
   const rawFont = (params.get('f') || DEFAULT_FONT_ID).trim().toLowerCase();
   const rawOrder = (params.get('d') || DEFAULT_COLUMN_ORDER).trim().toLowerCase();
   const rawBlessing = params.get('m') || '';
