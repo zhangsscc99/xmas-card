@@ -1,12 +1,14 @@
 /**
  * Stateless URL query encoder/decoder.
- * Encodes recipient name, blessing, color palette, and random seed directly in URL search params.
+ * Encodes recipient name, blessing, color palette, font, vertical column order, and random seed
+ * directly in URL search params.
  * Zero backend and zero localStorage dependency for restoring shared cards.
  */
 
 import { DEFAULT_FONT_ID, FONT_MAP, resolveFontId } from './fonts.js';
 import { PALETTE_MAP, pickDefaultBlessing, resolvePaletteId } from './palettes.js';
 import { createPrngFromString, generateRandomSeed } from './prng.js';
+import { DEFAULT_COLUMN_ORDER, normalizeColumnOrder } from './vertical-layout.js';
 
 export const MAX_NAME_LEN = 16;
 export const MAX_BLESSING_LEN = 40;
@@ -32,6 +34,7 @@ export function buildCardPayload({
   blessing = '',
   paletteChoice = 'rose',
   fontChoice = DEFAULT_FONT_ID,
+  orderChoice = DEFAULT_COLUMN_ORDER,
   seed = '',
 }) {
   const safeName = clampText(name, MAX_NAME_LEN);
@@ -44,6 +47,8 @@ export function buildCardPayload({
   const fontPrng = createPrngFromString(`resolve-font|${safeSeed}|${safeName}|${paletteChoice}|${fontChoice}`);
   const font = resolveFontId(fontChoice, fontPrng);
 
+  const order = normalizeColumnOrder(orderChoice);
+
   const safeBlessingRaw = clampText(blessing, MAX_BLESSING_LEN);
   const safeBlessing = safeBlessingRaw || pickDefaultBlessing(helperPrng);
 
@@ -52,12 +57,13 @@ export function buildCardPayload({
     blessing: safeBlessing,
     palette,
     font,
+    order,
     seed: safeSeed,
   };
 }
 
 /**
- * Encode card payload to a relative query string: ?n=...&m=...&c=...&f=...&s=...
+ * Encode card payload to a relative query string: ?n=...&m=...&c=...&f=...&d=...&s=...
  */
 export function encodeCardToSearch(card) {
   const params = new URLSearchParams();
@@ -65,6 +71,7 @@ export function encodeCardToSearch(card) {
   params.set('m', clampText(card.blessing, MAX_BLESSING_LEN));
   params.set('c', PALETTE_MAP[card.palette] ? card.palette : 'rose');
   params.set('f', FONT_MAP[card.font] ? card.font : DEFAULT_FONT_ID);
+  params.set('d', normalizeColumnOrder(card.order));
   params.set('s', sanitizeSeed(card.seed) || 'xmas2026');
   return `?${params.toString()}`;
 }
@@ -94,6 +101,7 @@ export function parseCardFromSearch(search = window.location.search) {
   const seed = rawSeed || `u_${name}`;
   const rawPalette = (params.get('c') || 'random').trim().toLowerCase();
   const rawFont = (params.get('f') || DEFAULT_FONT_ID).trim().toLowerCase();
+  const rawOrder = (params.get('d') || DEFAULT_COLUMN_ORDER).trim().toLowerCase();
   const rawBlessing = params.get('m') || '';
 
   return buildCardPayload({
@@ -101,6 +109,7 @@ export function parseCardFromSearch(search = window.location.search) {
     blessing: rawBlessing,
     paletteChoice: rawPalette,
     fontChoice: rawFont,
+    orderChoice: rawOrder,
     seed,
   });
 }
