@@ -6,7 +6,7 @@
  *   - Deep near-black nocturnal sky (luminance <= 0.016)
  *   - Rich multi-tier tree shading (shadow core -> deep boughs -> vivid mid -> frost tip -> shifted accent)
  *   - Harmonized luxury envelope & satin bow ribbon tokens
- *   - Body & accent text WCAG 2.1 contrast ratio >= 4.5:1 against dark sky and scrim
+ *   - Body & accent text WCAG 2.1 contrast ratio >= 4.5:1 against deep nocturnal sky
  */
 
 export const PALETTES = [
@@ -203,12 +203,12 @@ export const DEFAULT_PALETTE_ID = 'rose';
 export const DEFAULT_CUSTOM_HEX = '#ff6b9d';
 
 export const DEFAULT_BLESSINGS = [
-  '愿这棵发光的圣诞树，把一整年的好运与温柔都点亮给你。',
-  '圣诞快乐，愿你被冬日星光拥抱，所有心愿都悄然发光。',
-  '把今夜最亮的星屑折进信封，愿你新岁喜乐常伴、万事胜意。',
-  '叮咚～圣诞树上的每一颗光点，都是我对你的平安与偏爱。',
-  '愿漫天雪花与霓虹灯火，都落成你明年的惊喜与晴朗。',
-  '平安喜乐，不止圣诞，愿你每一天都有被星光照亮的瞬间。',
+  '圣诞快乐，岁岁常安',
+  '星光常伴，万事胜意',
+  '平安喜乐，不止今夜',
+  '冬夜温暖，所念皆如愿',
+  '星河璀璨，岁岁无忧',
+  '愿你冬日晴朗，万事顺意',
 ];
 
 // ==================== COLOR MATH & WCAG 2.1 CONTRAST ====================

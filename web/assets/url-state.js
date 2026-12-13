@@ -18,9 +18,9 @@ import { createPrngFromString, generateRandomSeed } from './prng.js';
 import { DEFAULT_COLUMN_ORDER, normalizeColumnOrder } from './vertical-layout.js';
 
 export const MAX_NAME_LEN = 16;
-export const MAX_BLESSING_LEN = 40;
+export const MAX_BLESSING_LEN = 16;
 
-function clampText(raw, maxLen) {
+export function clampText(raw, maxLen) {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
   // Use Array.from so surrogate pairs / emoji count cleanly as single characters

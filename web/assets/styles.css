@@ -363,6 +363,17 @@ textarea:focus-visible {
   color: #ff8aa8;
 }
 
+.field-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--accent);
+}
+
+.char-count.is-limit {
+  color: var(--accent);
+}
+
 /* Palette 3x2 grid */
 .palette-grid {
   display: grid;

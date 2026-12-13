@@ -4,7 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { FONTS, HANDWRITE_FONTS, getExpectedFontFiles } from '../assets/fonts.js';
-import { PALETTES } from '../assets/palettes.js';
+import { DEFAULT_BLESSINGS, PALETTES } from '../assets/palettes.js';
+import { MAX_BLESSING_LEN, MAX_NAME_LEN } from '../assets/url-state.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SHOTS_DIR = path.join(__dirname, 'shots');
@@ -151,12 +152,69 @@ async function getTreeCanvasMetrics(page) {
       }
     }
 
+    // Strict pixel-by-pixel overlap scan: count tree luminous pixels INSIDE textBox & domContainer
+    const domContainer = document.getElementById('tree-vertical-text');
+    const domRect = domContainer ? domContainer.getBoundingClientRect() : null;
+    const scanBox = (box) => {
+      const bx0 = Math.max(0, Math.floor(box.left * scaleX));
+      const bx1 = Math.min(width - 1, Math.ceil(box.right * scaleX));
+      const by0 = Math.max(0, Math.floor(box.top * scaleY));
+      const by1 = Math.min(height - 1, Math.ceil(box.bottom * scaleY));
+      let total = 0;
+      let nonEmptyInBox = 0;
+      let luminousInBox = 0; // strict: a > 12 && r+g+b > 30
+      let brightInBox = 0; // a > 24 && r+g+b > 70
+      for (let py = by0; py <= by1; py++) {
+        const rowOff = py * width * 4;
+        for (let px = bx0; px <= bx1; px++) {
+          total += 1;
+          const idx = rowOff + px * 4;
+          const a = data[idx + 3];
+          if (a > 12) {
+            nonEmptyInBox += 1;
+            const sum = data[idx] + data[idx + 1] + data[idx + 2];
+            if (sum > 30) luminousInBox += 1;
+            if (a > 24 && sum > 70) brightInBox += 1;
+          }
+        }
+      }
+      return { total, nonEmptyInBox, luminousInBox, brightInBox };
+    };
+
+    const textBoxOverlap = scanBox(layout.textBox);
+    const domBoxOverlap = domRect ? scanBox(domRect) : textBoxOverlap;
+
+    // Also compute real minimum horizontal pixel gap from textBox.right to leftmost luminous tree pixel
+    const gy0 = Math.max(0, Math.floor(layout.textBox.top * scaleY));
+    const gy1 = Math.min(height - 1, Math.ceil(layout.textBox.bottom * scaleY));
+    let minTreePxInTextRows = width;
+    for (let py = gy0; py <= gy1; py++) {
+      const rowOff = py * width * 4;
+      for (let px = 0; px < width; px++) {
+        const idx = rowOff + px * 4;
+        if (data[idx + 3] > 12 && data[idx] + data[idx + 1] + data[idx + 2] > 30) {
+          if (px < minTreePxInTextRows) minTreePxInTextRows = px;
+          break;
+        }
+      }
+    }
+    const minHorizontalGapCss = Number(
+      (minTreePxInTextRows / scaleX - layout.textBox.right).toFixed(2)
+    );
+
     const dataUrl = canvas.toDataURL('image/png');
     return {
       width,
       height,
       nonEmptyRatio: nonEmpty / totalPixels,
       luminousRatio: luminous / totalPixels,
+      textBoxAreaRatio: (layout.textBox.width * layout.textBox.height) / (rect.width * rect.height),
+      textBoxTreeLuminousPixels: textBoxOverlap.luminousInBox,
+      textBoxTreeBrightPixels: textBoxOverlap.brightInBox,
+      textBoxTreeNonEmptyPixels: textBoxOverlap.nonEmptyInBox,
+      textBoxTotalPixels: textBoxOverlap.total,
+      domBoxTreeLuminousPixels: domBoxOverlap.luminousInBox,
+      minHorizontalGapCss,
       actualTreeMinX: minLuminousPx / scaleX,
       actualTreeMaxX: maxLuminousPx / scaleX,
       actualTreeSpanRatio: (maxLuminousPx - minLuminousPx) / scaleX / layout.stage.width,
@@ -308,6 +366,24 @@ function assertCenteredOverlayGeometryClean(geo, metrics = null) {
       metrics.minGlyphP90Contrast,
       `per-glyph p90 peak-bg contrast >= 4.5 (worst=${JSON.stringify(metrics.worstGlyph)})`
     ).toBeGreaterThanOrEqual(MIN_PER_GLYPH_CONTRAST);
+
+    // 4b. CORE ZERO-OVERLAP ASSERTION: tree luminous pixels inside textBox & domContainer MUST === 0
+    expect(
+      metrics.textBoxTreeLuminousPixels,
+      `tree luminous pixels inside textBox must be 0 (got ${metrics.textBoxTreeLuminousPixels}/${metrics.textBoxTotalPixels}, gap=${metrics.minHorizontalGapCss}px)`
+    ).toBe(0);
+    expect(
+      metrics.textBoxTreeBrightPixels,
+      `tree bright pixels inside textBox must be 0`
+    ).toBe(0);
+    expect(
+      metrics.domBoxTreeLuminousPixels,
+      `tree luminous pixels inside DOM text container must be 0`
+    ).toBe(0);
+    expect(
+      metrics.minHorizontalGapCss,
+      `horizontal clearance from textBox.right to tree contour must be > 0`
+    ).toBeGreaterThan(0);
   }
 
   // 5. Column ordering: RTL puts recipient on the right; LTR puts recipient on the left
@@ -316,6 +392,81 @@ function assertCenteredOverlayGeometryClean(geo, metrics = null) {
   } else {
     expect(geo.domRecipient.right).toBeLessThan(geo.domBlessing.left + 0.5);
   }
+}
+
+async function verifyPosterTreeZeroOverlap(page) {
+  return page.evaluate(async () => {
+    const { buildTreeModel, renderTreeToContext } = await import('/assets/tree-renderer.js');
+    const { parseCardFromSearch } = await import('/assets/url-state.js');
+    const layout = window.__XMAS_POSTER_LAYOUT__;
+    if (!layout) throw new Error('__XMAS_POSTER_LAYOUT__ missing');
+    const card = parseCardFromSearch(window.location.search);
+    if (!card) throw new Error('card missing in URL for poster audit');
+
+    const W = 1080;
+    const H = 1920;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const model = buildTreeModel(card);
+    renderTreeToContext(ctx, model, layout.treeLayout, 1);
+
+    const data = ctx.getImageData(0, 0, W, H).data;
+    let totalTreeLuminous = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] > 24 && data[i] + data[i + 1] + data[i + 2] > 70) {
+        totalTreeLuminous += 1;
+      }
+    }
+
+    const box = layout.textBox;
+    const x0 = Math.max(0, Math.floor(box.left));
+    const x1 = Math.min(W - 1, Math.ceil(box.right));
+    const y0 = Math.max(0, Math.floor(box.top));
+    const y1 = Math.min(H - 1, Math.ceil(box.bottom));
+
+    let totalBoxPixels = 0;
+    let luminousInBox = 0;
+    let brightInBox = 0;
+    let nonEmptyInBox = 0;
+    for (let py = y0; py <= y1; py++) {
+      const rowOff = py * W * 4;
+      for (let px = x0; px <= x1; px++) {
+        totalBoxPixels += 1;
+        const idx = rowOff + px * 4;
+        const a = data[idx + 3];
+        if (a > 12) {
+          nonEmptyInBox += 1;
+          const sum = data[idx] + data[idx + 1] + data[idx + 2];
+          if (sum > 30) luminousInBox += 1;
+          if (a > 24 && sum > 70) brightInBox += 1;
+        }
+      }
+    }
+
+    let minTreeX = W;
+    for (let py = y0; py <= y1; py++) {
+      const rowOff = py * W * 4;
+      for (let px = 0; px < W; px++) {
+        const idx = rowOff + px * 4;
+        if (data[idx + 3] > 12 && data[idx] + data[idx + 1] + data[idx + 2] > 30) {
+          if (px < minTreeX) minTreeX = px;
+          break;
+        }
+      }
+    }
+
+    return {
+      totalBoxPixels,
+      luminousInBox,
+      brightInBox,
+      nonEmptyInBox,
+      treeLuminousRatio: Number((totalTreeLuminous / (W * H)).toFixed(4)),
+      textBoxAreaRatio: Number(((box.width * box.height) / (W * H)).toFixed(4)),
+      minHorizontalGapPx: Number((minTreeX - box.right).toFixed(2)),
+    };
+  });
 }
 
 async function verifyPosterRibbonRendered(page, posterPngBuf) {
@@ -505,6 +656,7 @@ async function openShareUrlAndCollectHashes(
   let posterDims = null;
   let posterLayout = null;
   let posterRibbonCheck = null;
+  let posterOverlapAudit = null;
   if (exportPoster) {
     const tmpPoster = uniqueTmpPath('tmp-poster');
     const posterBuf = await exportPosterViaUi(page, tmpPoster);
@@ -513,6 +665,7 @@ async function openShareUrlAndCollectHashes(
     posterDims = parsePngDimensions(posterBuf);
     posterLayout = await page.evaluate(() => window.__XMAS_POSTER_LAYOUT__ || null);
     posterRibbonCheck = await verifyPosterRibbonRendered(page, posterBuf);
+    posterOverlapAudit = await verifyPosterTreeZeroOverlap(page);
     fs.rmSync(tmpPoster, { force: true });
   }
 
@@ -524,6 +677,7 @@ async function openShareUrlAndCollectHashes(
     posterDims,
     posterLayout,
     posterRibbonCheck,
+    posterOverlapAudit,
     geometry,
     metrics,
     openDurationMs,
@@ -636,9 +790,22 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
       ['noto-serif-sc.woff2', 'long-cang.woff2', 'caveat-latin.woff2'].sort()
     );
 
+    // Verify 16-char blessing limit & short presets (<= 14 chars)
+    expect(MAX_NAME_LEN).toBe(16);
+    expect(MAX_BLESSING_LEN).toBe(16);
+    await expect(page.locator('#input-blessing')).toHaveAttribute('maxlength', '16');
+    await expect(page.locator('#blessing-count')).toHaveText('0/16');
+    for (const preset of DEFAULT_BLESSINGS) {
+      expect(Array.from(preset).length, `preset "${preset}" <= 14 chars`).toBeLessThanOrEqual(14);
+    }
+    await page.locator('#btn-inspire').click();
+    const inspiredVal = await page.locator('#input-blessing').inputValue();
+    expect(Array.from(inspiredVal).length).toBeGreaterThan(0);
+    expect(Array.from(inspiredVal).length).toBeLessThanOrEqual(14);
+
     // Fill card & enter envelope
     await page.locator('#input-name').fill('小星');
-    await page.locator('#input-blessing').fill('愿你今夜星河璀璨，圣诞快乐！');
+    await page.locator('#input-blessing').fill('圣诞快乐，岁岁常安');
     await page.locator('[data-order-choice="rtl"]').click();
     await page.locator('#btn-generate').click();
 
@@ -675,7 +842,7 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
     const geo = await getVerticalGeometryReport(page);
     assertCenteredOverlayGeometryClean(geo, metrics);
 
-    // Export 1080x1920 PNG poster & verify dimensions, size, AND rendered satin bow ribbon
+    // Export 1080x1920 PNG poster & verify dimensions, size, satin bow ribbon, AND zero tree pixel overlap
     const tmpPoster = uniqueTmpPath('poster-main');
     const pngBuf = await exportPosterViaUi(page, tmpPoster);
     const dims = parsePngDimensions(pngBuf);
@@ -683,6 +850,10 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
     expect(pngBuf.length).toBeGreaterThan(MIN_PNG_BYTES);
     const ribbonCheck = await verifyPosterRibbonRendered(page, pngBuf);
     expect(ribbonCheck.ok, `poster satin bow rendered (litRatio=${ribbonCheck.litRatio})`).toBe(true);
+    const posterOverlap = await verifyPosterTreeZeroOverlap(page);
+    expect(posterOverlap.luminousInBox, '1080x1920 poster tree luminous pixels in textBox === 0').toBe(0);
+    expect(posterOverlap.brightInBox).toBe(0);
+    expect(posterOverlap.minHorizontalGapPx).toBeGreaterThan(0);
     fs.rmSync(tmpPoster, { force: true });
 
     // Reversible navigation (Tree -> Envelope -> Compose)
@@ -698,12 +869,16 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
       `[METRICS-MAIN] firstLoadBytes=${firstLoadBytes} openDurationMs=${openDurationMs} ` +
         `treeBox=${Math.round(geo.treeBox.width)}x${Math.round(geo.treeBox.height)} ` +
         `treeWidthRatio=${(geo.treeWidthRatio * 100).toFixed(1)}% centerOffset=${(geo.treeCenterOffsetRatio * 100).toFixed(2)}% ` +
+        `liveOverlapPx=${metrics.textBoxTreeLuminousPixels} liveGapPx=${metrics.minHorizontalGapCss} ` +
+        `liveTreeLit=${(metrics.luminousRatio * 100).toFixed(1)}% liveTextArea=${(metrics.textBoxAreaRatio * 100).toFixed(1)}% ` +
+        `posterOverlapPx=${posterOverlap.luminousInBox} posterGapPx=${posterOverlap.minHorizontalGapPx} ` +
+        `posterTreeLit=${(posterOverlap.treeLuminousRatio * 100).toFixed(1)}% posterTextArea=${(posterOverlap.textBoxAreaRatio * 100).toFixed(1)}% ` +
         `minGlyphContrast=${metrics.minGlyphMeanContrast}:1(p90=${metrics.minGlyphP90Contrast}:1) ` +
         `posterBytes=${pngBuf.length} posterRibbonLit=${(ribbonCheck.litRatio * 100).toFixed(1)}% consoleErrors=0`
     );
   });
 
-  test('2. 定制调色板：HSL/HEX实时预览、分享链接编码还原同hash、改H/S/L异hash、极端色对比度>=4.5:1与非法值回退', async ({
+  test('2. 定制调色板：三段式开→关→再开保色、HSL/HEX实时预览、同链接同hash、改H/S/L异hash、极端色对比度与非法值回退', async ({
     browser,
     baseURL,
     page,
@@ -714,15 +889,22 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
     });
     page.on('pageerror', (err) => consoleErrors.push(String(err)));
 
-    // 2a. Interactive custom RGB/HSL picker flow -> generate share URL
+    // 2a. Interactive custom RGB/HSL picker flow + 3-stage toggle (open -> close -> reopen preserves color)
     await page.goto('/', { waitUntil: 'networkidle' });
     await page.locator('#input-name').fill('清浅');
-    await page.locator('#input-blessing').fill('愿冬日星光为你点亮一整年的温柔与明朗！');
+    await page.locator('#input-blessing').fill('星光常伴，万事胜意');
     await page.locator('[data-font-choice="longcang"]').click();
     await page.locator('[data-order-choice="rtl"]').click();
 
+    const fontGridTopBefore = await page.locator('#font-grid').evaluate((el) => el.getBoundingClientRect().top);
+
+    // Stage 1: Click to expand
     await page.locator('#btn-custom-color').click();
     await expect(page.locator('#custom-color-panel')).toBeVisible();
+    await expect(page.locator('#btn-custom-color')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#btn-custom-color')).toHaveAttribute('aria-checked', 'true');
+    const fontGridTopExpanded = await page.locator('#font-grid').evaluate((el) => el.getBoundingClientRect().top);
+    expect(fontGridTopExpanded).toBeGreaterThan(fontGridTopBefore + 100);
 
     const setHsl = async (h, s, l) => {
       await page.locator('#slider-hue').fill(String(h));
@@ -737,14 +919,42 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
     await setHsl(188, 86, 58);
     const liveCustom = await page.evaluate(() => ({
       hex: document.getElementById('custom-hex-value').textContent.trim(),
+      toggleHex: document.getElementById('custom-toggle-hex').textContent.trim(),
       rgb: document.getElementById('custom-rgb-value').textContent.trim(),
       paletteAttr: document.body.dataset.palette,
       accentCss: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
       ribbonCss: getComputedStyle(document.documentElement).getPropertyValue('--ribbon-main').trim(),
     }));
     expect(liveCustom.hex).toMatch(/^#[0-9A-F]{6}$/);
+    expect(liveCustom.toggleHex).toBe(liveCustom.hex);
     expect(liveCustom.rgb).toMatch(/^RGB\(\d+, \d+, \d+\)$/);
     expect(liveCustom.paletteAttr).toBe(`custom-${liveCustom.hex.slice(1).toLowerCase()}`);
+
+    // Stage 2: Click AGAIN to collapse -> hidden, aria-expanded=false, selected color & HEX kept, NO empty layout gap
+    await page.locator('#btn-custom-color').click();
+    await expect(page.locator('#custom-color-panel')).toBeHidden();
+    await expect(page.locator('#custom-color-panel')).toHaveAttribute('hidden', '');
+    await expect(page.locator('#btn-custom-color')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#btn-custom-color')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('#custom-toggle-hex')).toHaveText(liveCustom.hex);
+    await expect(page.locator('body')).toHaveAttribute('data-palette', liveCustom.paletteAttr);
+    const fontGridTopCollapsed = await page.locator('#font-grid').evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.abs(fontGridTopCollapsed - fontGridTopBefore)).toBeLessThanOrEqual(1);
+
+    // Stage 3: Click a THIRD time to re-expand -> visible again AND exact tuned HEX/RGB/HSL preserved
+    await page.locator('#btn-custom-color').click();
+    await expect(page.locator('#custom-color-panel')).toBeVisible();
+    await expect(page.locator('#btn-custom-color')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#custom-hex-value')).toHaveText(liveCustom.hex);
+    await expect(page.locator('#custom-toggle-hex')).toHaveText(liveCustom.hex);
+    await expect(page.locator('#custom-rgb-value')).toHaveText(liveCustom.rgb);
+    await expect(page.locator('#slider-hue')).toHaveValue('188');
+    await expect(page.locator('#slider-sat')).toHaveValue('86');
+    await expect(page.locator('#slider-light')).toHaveValue('58');
+
+    // Collapse cleanly before submitting to verify collapsed custom color still submits as custom
+    await page.locator('#btn-custom-color').click();
+    await expect(page.locator('#custom-color-panel')).toBeHidden();
 
     await page.locator('#btn-generate').click();
     await expect(page.locator('body')).toHaveAttribute('data-state', 'envelope');
@@ -777,12 +987,13 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
     expect(c1.hash).toBe(c2.hash);
     expect(c1.posterHash).toBe(c2.posterHash);
     expect(c1.posterRibbonCheck.ok).toBe(true);
+    expect(c1.posterOverlapAudit.luminousInBox).toBe(0);
     assertCenteredOverlayGeometryClean(c1.geometry, c1.metrics);
 
     // 2c. Mutate Hue / Saturation / Lightness independently -> all must produce distinct pixel hashes!
     const seedFixed = 'hsl2026';
     const mkCustomPath = (hex) =>
-      `/?n=${encodeURIComponent('清浅')}&m=${encodeURIComponent('愿冬日星光为你点亮一整年的温柔与明朗！')}` +
+      `/?n=${encodeURIComponent('清浅')}&m=${encodeURIComponent('星光常伴，万事胜意')}` +
       `&c=custom-${hex}&f=longcang&d=rtl&s=${seedFixed}`;
 
     // Base: H=188, S=86, L=58 -> #38cddf; Diff H (H=28, S=86, L=58 -> #df8338);
@@ -979,6 +1190,7 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
       expect(res.posterDims).toEqual({ width: 1080, height: 1920 });
       expect(res.posterBytes).toBeGreaterThan(MIN_PNG_BYTES);
       expect(res.posterRibbonCheck.ok).toBe(true);
+      expect(res.posterOverlapAudit.luminousInBox).toBe(0);
 
       posterHashes.set(font.id, res.posterHash);
       fontMetrics.push(`${font.id}:${res.posterHash.slice(0, 10)}`);
@@ -1009,23 +1221,90 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
     console.log(`[METRICS-FONTS] unique=${FONTS.length}/${FONTS.length} ${fontMetrics.join(' ')}`);
   });
 
-  test('5. 40字边界 + 16字名字 + 禁区不重叠 + 390x844 与 1080x1920 实屏/成图及 /xmas/ 子路径验收', async ({
+  test('5. 16字名字+16字祝福极限零重叠 + 41字截断与旧长链降级 + 390x844与1080x1920实屏/成图及 /xmas/ 子路径验收', async ({
     browser,
     baseURL,
     request,
     page,
   }) => {
+    // 5a. 41-char blessing input -> truncated to 16 chars, inline hint visible (no dialog), share-link roundtrip exact
+    let dialogTriggered = false;
+    page.on('dialog', async (d) => {
+      dialogTriggered = true;
+      await d.dismiss();
+    });
+    const overlong41 = '愿你在漫长冬夜里始终被温暖与爱意温柔围绕，所念皆如愿，所行皆坦途，圣诞快乐常安哟！';
+    expect(Array.from(overlong41).length).toBe(41);
+    const expectedTruncated16 = Array.from(overlong41).slice(0, 16).join('');
+    expect(Array.from(expectedTruncated16).length).toBe(16);
+
+    await page.goto('/', { waitUntil: 'networkidle' });
+    await page.locator('#input-name').fill('林晚');
+    await page.locator('#input-blessing').fill(overlong41);
+    expect(await page.locator('#input-blessing').inputValue()).toBe(expectedTruncated16);
+    await expect(page.locator('#blessing-count')).toHaveText('16/16');
+    await expect(page.locator('#blessing-hint')).toBeVisible();
+    expect(dialogTriggered).toBe(false);
+
+    await page.locator('#btn-generate').click();
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'envelope');
+    const truncatedShareUrl = new URL(page.url());
+    expect(truncatedShareUrl.searchParams.get('m')).toBe(expectedTruncated16);
+
+    const roundtripRes = await openShareUrlAndCollectHashes(
+      browser,
+      baseURL,
+      `${truncatedShareUrl.pathname}${truncatedShareUrl.search}`,
+      { exportPoster: true }
+    );
+    expect(roundtripRes.consoleErrors).toEqual([]);
+    assertCenteredOverlayGeometryClean(roundtripRes.geometry, roundtripRes.metrics);
+    expect(roundtripRes.posterOverlapAudit.luminousInBox).toBe(0);
+    const renderedBlessingText = await (async () => {
+      const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+      const p2 = await ctx2.newPage();
+      await p2.goto(`${baseURL}${truncatedShareUrl.pathname}${truncatedShareUrl.search}`, { waitUntil: 'networkidle' });
+      await p2.locator('#envelope-card').click();
+      await p2.waitForFunction(
+        () => document.body.dataset.state === 'tree' && document.body.dataset.treeReady === 'true',
+        { timeout: 2500 }
+      );
+      const rawBless = await p2.evaluate(() =>
+        window.__XMAS_LAYOUT__.columns
+          .filter((c) => c.role === 'blessing')
+          .map((c) => c.rawText)
+          .join('')
+      );
+      await ctx2.close();
+      return rawBless;
+    })();
+    expect(renderedBlessingText).toBe(expectedTruncated16);
+
+    // 5b. Legacy 40-char share link safe degradation (no crash, truncates to 16 chars, 0 overlap)
+    const legacy40 = '愿你在漫长冬夜里始终被温暖与爱意温柔围绕，所念皆如愿，所行皆坦途，圣诞快乐常安！';
+    expect(Array.from(legacy40).length).toBe(40);
+    const legacyPath =
+      `/?n=${encodeURIComponent('旧友')}&m=${encodeURIComponent(legacy40)}&c=emerald&f=longcang&d=rtl&s=legacy2025`;
+    const legacyRes = await openShareUrlAndCollectHashes(browser, baseURL, legacyPath, {
+      exportPoster: true,
+      fontFamily: 'XmasLongCang',
+      enPartnerFamily: 'XmasCaveat',
+    });
+    expect(legacyRes.consoleErrors).toEqual([]);
+    assertCenteredOverlayGeometryClean(legacyRes.geometry, legacyRes.metrics);
+    expect(legacyRes.posterOverlapAudit.luminousInBox).toBe(0);
+
+    // 5c. Extreme stress test: 16-char name + 16-char blessing (390x844 RTL/LTR, 1080x1920 poster, 1080x1920 live)
     const longName16 = '慕容星晚欧阳清浅冬日星光使者25';
-    const longBlessing40 =
-      '愿你在漫长冬夜里始终被温暖与爱意温柔围绕，所念皆如愿，所行皆坦途，圣诞快乐常安！';
+    const longBlessing16 = '愿你在漫长冬夜里被温暖与爱意围绕';
     expect(Array.from(longName16).length).toBe(16);
-    expect(Array.from(longBlessing40).length).toBe(40);
+    expect(Array.from(longBlessing16).length).toBe(16);
 
     const makeQuery = (order) =>
       '/?n=' +
       encodeURIComponent(longName16) +
       '&m=' +
-      encodeURIComponent(longBlessing40) +
+      encodeURIComponent(longBlessing16) +
       `&c=champagne&f=yozai&d=${order}&s=stress2026`;
 
     // 390x844 RTL & LTR
@@ -1035,9 +1314,11 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
       enPartnerFamily: 'XmasKalam',
     });
     expect(mobRtl.consoleErrors).toEqual([]);
-    expect(mobRtl.geometry.blessingColumnCount).toBe(2);
     assertCenteredOverlayGeometryClean(mobRtl.geometry, mobRtl.metrics);
     expect(mobRtl.posterRibbonCheck.ok).toBe(true);
+    expect(mobRtl.posterOverlapAudit.luminousInBox).toBe(0);
+    expect(mobRtl.posterOverlapAudit.brightInBox).toBe(0);
+    expect(mobRtl.posterOverlapAudit.minHorizontalGapPx).toBeGreaterThan(0);
 
     const mobLtr = await openShareUrlAndCollectHashes(browser, baseURL, makeQuery('ltr'), {
       exportPoster: false,
@@ -1045,7 +1326,6 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
       enPartnerFamily: 'XmasKalam',
     });
     expect(mobLtr.consoleErrors).toEqual([]);
-    expect(mobLtr.geometry.blessingColumnCount).toBe(2);
     assertCenteredOverlayGeometryClean(mobLtr.geometry, mobLtr.metrics);
 
     // 1080x1920 poster layout checks
@@ -1057,7 +1337,7 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
     expect(rectsOverlap(pLayout.textBox, pLayout.forbiddenZones.trunkAxis)).toBe(false);
     expect(rectsOverlap(pLayout.textBox, pLayout.forbiddenZones.giftBase)).toBe(false);
 
-    // 1080x1920 live viewport check (including envelope bow visibility at 1080x1920)
+    // 1080x1920 live viewport check (including envelope bow visibility & zero overlap at 1080x1920)
     const hdRtl = await openShareUrlAndCollectHashes(browser, baseURL, makeQuery('rtl'), {
       exportPoster: false,
       fontFamily: 'XmasYozai',
@@ -1100,7 +1380,7 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
 
     // Subpath live check with custom color + LTR order
     await page.goto(
-      `/xmas/?n=${encodeURIComponent('极光')}&m=${encodeURIComponent('愿冬日极光为你点亮新年')}&c=custom-38efab&f=mashanzheng&d=ltr&s=aurora88`,
+      `/xmas/?n=${encodeURIComponent('极光')}&m=${encodeURIComponent('愿冬日极光点亮新年')}&c=custom-38efab&f=mashanzheng&d=ltr&s=aurora88`,
       { waitUntil: 'networkidle' }
     );
     await expect(page.locator('body')).toHaveAttribute('data-font-ready', 'true');
@@ -1116,9 +1396,15 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
     assertCenteredOverlayGeometryClean(subGeo, subMetrics);
 
     console.log(
-      `[METRICS-STRESS] 390x844(tree=${Math.round(mobRtl.geometry.treeBox.width)}x${Math.round(mobRtl.geometry.treeBox.height)},` +
-        `ratio=${(mobRtl.geometry.treeWidthRatio * 100).toFixed(1)}%,minCR=${mobRtl.metrics.minGlyphMeanContrast}/${mobRtl.metrics.minGlyphP90Contrast}) ` +
-        `1080x1920_poster(tree=${Math.round(pLayout.treeBox.width)}x${Math.round(pLayout.treeBox.height)},ratio=${(pLayout.treeWidthRatio * 100).toFixed(1)}%)`
+      `[METRICS-STRESS] 16+16_390x844(tree=${Math.round(mobRtl.geometry.treeBox.width)}x${Math.round(mobRtl.geometry.treeBox.height)},` +
+        `ratio=${(mobRtl.geometry.treeWidthRatio * 100).toFixed(1)}%,overlapPx=${mobRtl.metrics.textBoxTreeLuminousPixels},gapPx=${mobRtl.metrics.minHorizontalGapCss},` +
+        `recFont=${mobRtl.geometry.recipientFontSize.toFixed(1)}px,blessFont=${mobRtl.geometry.blessingFontSize.toFixed(1)}px,cols=${mobRtl.geometry.blessingColumnCount},` +
+        `minCR=${mobRtl.metrics.minGlyphMeanContrast}/${mobRtl.metrics.minGlyphP90Contrast}) ` +
+        `16+16_1080x1920_poster(tree=${Math.round(pLayout.treeBox.width)}x${Math.round(pLayout.treeBox.height)},ratio=${(pLayout.treeWidthRatio * 100).toFixed(1)}%,` +
+        `overlapPx=${mobRtl.posterOverlapAudit.luminousInBox},gapPx=${mobRtl.posterOverlapAudit.minHorizontalGapPx},` +
+        `recFont=${pLayout.recipientFontSize.toFixed(1)}px,blessFont=${pLayout.blessingFontSize.toFixed(1)}px) ` +
+        `16+16_1080x1920_live(overlapPx=${hdRtl.metrics.textBoxTreeLuminousPixels},gapPx=${hdRtl.metrics.minHorizontalGapCss}) ` +
+        `trunc41->16=PASS legacy40->16=PASS`
     );
   });
 });
