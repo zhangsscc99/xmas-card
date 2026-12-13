@@ -11,7 +11,11 @@
 import { ensureFontLoaded, getFontById, getFontStack } from './fonts.js';
 import { getPaletteById } from './palettes.js';
 import { createCardPrng, randInt, randRange } from './prng.js';
-import { computeCardLayout, drawVerticalTextOnCanvas } from './vertical-layout.js';
+import {
+  computeCardLayout,
+  drawTextReadabilityScrim,
+  drawVerticalTextOnCanvas,
+} from './vertical-layout.js';
 
 const spriteCache = new Map();
 let measureCtxCache = null;
@@ -40,7 +44,7 @@ function makeGlowSprite(innerColor, midColor, outerColor, size = 64) {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', { willReadFrequently: true });
   const half = size / 2;
   const grad = g.createRadialGradient(half, half, 0, half, half, half);
   grad.addColorStop(0.0, innerColor);
@@ -83,6 +87,10 @@ function getPaletteSprites(palette) {
       rgbStr(palette.foliageMid, 0.05)
     ),
   };
+  if (spriteCache.size >= 24) {
+    const firstKey = spriteCache.keys().next().value;
+    spriteCache.delete(firstKey);
+  }
   spriteCache.set(palette.id, sprites);
   return sprites;
 }
@@ -590,10 +598,10 @@ export function renderTreeToContext(ctx, model, layout, progress = 1) {
   const maxHalfW = typeof layout.maxHalfW === 'number' ? layout.maxHalfW : maxW * 1.65;
   const baseY = apexY + treeH;
 
-  // 1. Soft vertical atmospheric aura behind the tree (clamped strictly inside treeZone, zero hard edge)
+  // 1. Soft vertical atmospheric aura behind the tree (clamped cleanly inside centered bounds)
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const auraRx = Math.min(maxW * 1.18, maxHalfW * 0.96);
+  const auraRx = Math.min(maxW * 1.22, maxHalfW * 0.98);
   const auraRy = treeH * 0.58;
   ctx.translate(cx, apexY + treeH * 0.56);
   ctx.scale(auraRx, auraRy);
@@ -739,7 +747,7 @@ export function renderTreeToContext(ctx, model, layout, progress = 1) {
   // 9. Ethereal outer stardust halo + wishing orbs + crisp 4-point diamond flares
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const maxHaloX = Math.min(maxW * 1.12, maxHalfW * 0.94);
+  const maxHaloX = Math.min(maxW * 1.22, maxHalfW * 0.98);
   for (const d of model.haloDots) {
     const localP = Math.min(1, Math.max(0, (p - d.revealAt * 0.45) / 0.5));
     if (localP <= 0.01) continue;
@@ -817,12 +825,197 @@ export function renderTreeToContext(ctx, model, layout, progress = 1) {
 }
 
 /**
+ * Draw a sculpted satin ribbon bow (double loops + two swallowtail tails + cushioned knot
+ * + silky specular sheen) in the card's active palette color onto a Canvas 2D context.
+ * Returns the exact bounding box of the rendered bow emblem.
+ */
+export function drawSatinBowOnCanvas(ctx, cx, cy, scale, palette) {
+  const main = palette.ribbonMain || palette.sealBg || '#e8569c';
+  const light = palette.ribbonLight || palette.sealRim || '#ffb3da';
+  const deep = palette.ribbonDeep || palette.giftDark || '#7a2252';
+  const sheen = palette.ribbonSheen || '#fff6fb';
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  // Soft ambient halo behind bow
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const halo = ctx.createRadialGradient(0, 0, 2, 0, 0, 96);
+  halo.addColorStop(0, palette.swatchGlow || 'rgba(255,255,255,0.45)');
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, 96, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Horizontal silk trim band extending smoothly along the frame
+  const bandGrad = ctx.createLinearGradient(-220, 0, 220, 0);
+  bandGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  bandGrad.addColorStop(0.18, deep);
+  bandGrad.addColorStop(0.5, main);
+  bandGrad.addColorStop(0.82, deep);
+  bandGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = bandGrad;
+  ctx.fillRect(-220, -5, 440, 10);
+
+  // Specular top thread on horizontal band
+  const bandSheen = ctx.createLinearGradient(-190, 0, 190, 0);
+  bandSheen.addColorStop(0, 'rgba(255,255,255,0)');
+  bandSheen.addColorStop(0.5, sheen);
+  bandSheen.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.globalAlpha = 0.6;
+  ctx.fillStyle = bandSheen;
+  ctx.fillRect(-190, -3, 380, 2.2);
+  ctx.globalAlpha = 1;
+
+  // Two flowing swallowtail ribbon tails
+  const drawTail = (dir) => {
+    ctx.save();
+    ctx.scale(dir, 1);
+    const tailGrad = ctx.createLinearGradient(0, 4, 52, 62);
+    tailGrad.addColorStop(0, deep);
+    tailGrad.addColorStop(0.32, main);
+    tailGrad.addColorStop(0.72, light);
+    tailGrad.addColorStop(1, main);
+    ctx.fillStyle = tailGrad;
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 4;
+    ctx.beginPath();
+    ctx.moveTo(4, 4);
+    ctx.bezierCurveTo(22, 16, 40, 34, 58, 56);
+    ctx.lineTo(41, 51);
+    ctx.lineTo(35, 66);
+    ctx.bezierCurveTo(22, 46, 12, 28, -2, 10);
+    ctx.closePath();
+    ctx.fill();
+
+    // Satin highlight ribbon stripe along tail
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = sheen;
+    ctx.globalAlpha = 0.52;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(7, 10);
+    ctx.bezierCurveTo(22, 24, 34, 38, 45, 51);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawTail(-1);
+  drawTail(1);
+
+  // Double sculpted satin loops (outer petal + inner pleated fold + silk highlight)
+  const drawLoop = (dir) => {
+    ctx.save();
+    ctx.scale(dir, 1);
+
+    // Outer loop body
+    const loopGrad = ctx.createLinearGradient(0, -30, 74, 24);
+    loopGrad.addColorStop(0, deep);
+    loopGrad.addColorStop(0.28, main);
+    loopGrad.addColorStop(0.58, light);
+    loopGrad.addColorStop(0.84, main);
+    loopGrad.addColorStop(1, deep);
+    ctx.fillStyle = loopGrad;
+    ctx.shadowColor = 'rgba(0,0,0,0.48)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+    ctx.beginPath();
+    ctx.moveTo(4, -3);
+    ctx.bezierCurveTo(28, -36, 78, -32, 74, -2);
+    ctx.bezierCurveTo(72, 24, 30, 26, 4, 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner shadowed silk fold
+    ctx.shadowBlur = 0;
+    const innerGrad = ctx.createLinearGradient(12, -10, 56, 8);
+    innerGrad.addColorStop(0, deep);
+    innerGrad.addColorStop(0.65, main);
+    innerGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = innerGrad;
+    ctx.globalAlpha = 0.72;
+    ctx.beginPath();
+    ctx.moveTo(10, 0);
+    ctx.bezierCurveTo(26, -15, 55, -12, 54, 1);
+    ctx.bezierCurveTo(52, 11, 26, 11, 10, 3);
+    ctx.closePath();
+    ctx.fill();
+
+    // Silk specular sheen curve on top ridge of loop
+    ctx.globalAlpha = 0.78;
+    ctx.strokeStyle = sheen;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(14, -10);
+    ctx.bezierCurveTo(32, -25, 58, -22, 65, -8);
+    ctx.stroke();
+
+    // Rim catch-light
+    ctx.globalAlpha = 0.42;
+    ctx.strokeStyle = light;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(4, -3);
+    ctx.bezierCurveTo(28, -36, 78, -32, 74, -2);
+    ctx.bezierCurveTo(72, 24, 30, 26, 4, 6);
+    ctx.stroke();
+
+    ctx.restore();
+  };
+
+  drawLoop(-1);
+  drawLoop(1);
+
+  // Cushioned center silk knot
+  const knotGrad = ctx.createLinearGradient(-15, -14, 15, 16);
+  knotGrad.addColorStop(0, light);
+  knotGrad.addColorStop(0.45, main);
+  knotGrad.addColorStop(1, deep);
+  ctx.fillStyle = knotGrad;
+  ctx.shadowColor = 'rgba(0,0,0,0.52)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+  ctx.beginPath();
+  ctx.roundRect(-15, -13, 30, 26, 10);
+  ctx.fill();
+
+  // Knot silk highlight
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = sheen;
+  ctx.globalAlpha = 0.65;
+  ctx.beginPath();
+  ctx.ellipse(-2, -6, 9, 3.2, -0.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tiny starlight glint on knot
+  ctx.globalCompositeOperation = 'lighter';
+  drawDiamondFlare(ctx, 0, -2, 16, sheen, 0.85, 0);
+
+  ctx.restore();
+
+  return {
+    left: cx - 78 * scale,
+    right: cx + 78 * scale,
+    top: cy - 34 * scale,
+    bottom: cy + 66 * scale,
+    width: 156 * scale,
+    height: 100 * scale,
+  };
+}
+
+/**
  * Render the tree onto the live viewport canvas (transparent sky so the nocturnal backdrop
  * shines through and non-empty canvas pixel ratio directly reflects the glowing tree).
- * Shifts the tree rightward to reserve a dedicated left blank space for vertical handwritten text.
- * Returns the exact computed card layout so DOM typography stays pixel-aligned with the tree.
+ * Restores the full-width centered tree (~94% width) and applies a soft feathered contrast
+ * scrim (`source-atop`) behind the overlaid left vertical text so per-glyph contrast >= 4.5:1.
  */
-export function renderTreeCanvas(canvas, model, progress = 1) {
+export function renderTreeCanvas(canvas, model, progress = 1, { enableScrim = true } = {}) {
   const rect = canvas.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cssW = Math.max(300, Math.round(rect.width || window.innerWidth));
@@ -835,7 +1028,7 @@ export function renderTreeCanvas(canvas, model, progress = 1) {
     canvas.height = targetH;
   }
 
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
 
@@ -849,6 +1042,9 @@ export function renderTreeCanvas(canvas, model, progress = 1) {
   });
 
   renderTreeToContext(ctx, model, layout.treeLayout, progress);
+  if (enableScrim && progress > 0.15) {
+    drawTextReadabilityScrim(ctx, layout, model.palette, { mode: 'live' });
+  }
   if (typeof window !== 'undefined') {
     window.__XMAS_LAYOUT__ = layout;
   }
@@ -856,11 +1052,11 @@ export function renderTreeCanvas(canvas, model, progress = 1) {
 }
 
 /**
- * Export a full 1080x1920 high-resolution PNG poster (right-shifted tree + left vertical
- * handwritten To <name> & blessing) ready for saving to Photos or sharing to WeChat Moments.
- * Guarantees the selected Chinese & English partner fonts are loaded before painting onto canvas.
+ * Export a full 1080x1920 high-resolution PNG poster (full-width centered tree + satin bow crest
+ * + overlaid left vertical handwritten To <name> & blessing with soft twilight contrast scrim)
+ * ready for saving to Photos or sharing to WeChat Moments.
  */
-export async function exportPosterPngBlob(model) {
+export async function exportPosterPngBlob(model, { enableScrim = true } = {}) {
   const { palette, card } = model;
   const cardFont = getFontById(card.font);
   await ensureFontLoaded(cardFont.id);
@@ -870,7 +1066,7 @@ export async function exportPosterPngBlob(model) {
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
   const layout = computeCardLayout({
     width: W,
@@ -891,14 +1087,14 @@ export async function exportPosterPngBlob(model) {
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle ambient nebula wash centered softly behind the right-shifted tree
+  // Subtle ambient nebula wash centered softly behind the centered tree
   const neb = ctx.createRadialGradient(
     layout.treeLayout.cx,
     H * 0.48,
     40,
     layout.treeLayout.cx,
     H * 0.48,
-    620
+    660
   );
   neb.addColorStop(0, rgbStr(palette.foliageDeep, 0.28));
   neb.addColorStop(0.6, rgbStr(palette.foliageDeep, 0.08));
@@ -919,8 +1115,8 @@ export async function exportPosterPngBlob(model) {
     ctx.drawImage(sp, sx - sr, sy - sr, sr * 2, sr * 2);
   }
   // One delicate shooting star in upper-right sky
-  const ssX = randRange(bgPrng, W * 0.72, W * 0.9);
-  const ssY = randRange(bgPrng, H * 0.12, H * 0.21);
+  const ssX = randRange(bgPrng, W * 0.74, W * 0.91);
+  const ssY = randRange(bgPrng, H * 0.13, H * 0.21);
   const ssGrad = ctx.createLinearGradient(ssX, ssY, ssX - 140, ssY + 70);
   ssGrad.addColorStop(0, 'rgba(255,255,255,0.85)');
   ssGrad.addColorStop(1, 'rgba(255,255,255,0)');
@@ -935,39 +1131,48 @@ export async function exportPosterPngBlob(model) {
 
   // 3. Delicate editorial hairline border frame
   ctx.save();
-  ctx.strokeStyle = rgbStr(palette.foliageTip, 0.22);
+  ctx.strokeStyle = rgbStr(palette.foliageTip, 0.24);
   ctx.lineWidth = 2;
   ctx.strokeRect(48, 48, W - 96, H - 96);
-  ctx.strokeStyle = rgbStr(palette.foliageMid, 0.12);
+  ctx.strokeStyle = rgbStr(palette.foliageMid, 0.13);
   ctx.lineWidth = 1;
   ctx.strokeRect(60, 60, W - 120, H - 120);
   ctx.restore();
 
-  // 4. Top subtle holiday eyebrow
+  // 4. Sculpted satin bow ribbon crowning the top frame (matches envelope ribbon palette)
+  const posterRibbonBox = drawSatinBowOnCanvas(ctx, W / 2, 74, 1.15, palette);
+  layout.posterRibbonBox = posterRibbonBox;
+
+  // 5. Top subtle holiday eyebrow beneath the satin bow
   const sansFont = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif';
   ctx.save();
   ctx.textAlign = 'center';
-  ctx.fillStyle = rgbStr(palette.foliageTip, 0.72);
+  ctx.fillStyle = rgbStr(palette.foliageTip, 0.76);
   ctx.font = `500 22px ${sansFont}`;
-  ctx.fillText('M E R R Y   C H R I S T M A S', W / 2, 134);
+  ctx.fillText('M E R R Y   C H R I S T M A S', W / 2, 184);
   ctx.restore();
 
-  // 5. Render the right-shifted procedural Christmas tree in full glory
+  // 6. Render the full-width centered procedural Christmas tree in full glory
   renderTreeToContext(ctx, model, layout.treeLayout, 1);
 
-  // 6. Render the left-side vertical handwritten columns (To <name> + blessing)
+  // 7. Apply soft twilight readability scrim behind overlaid left vertical text
+  if (enableScrim) {
+    drawTextReadabilityScrim(ctx, layout, palette, { mode: 'poster' });
+  }
+
+  // 8. Render the left-side vertical handwritten columns (To <name> + blessing)
   drawVerticalTextOnCanvas(ctx, layout, card, palette);
 
-  // 7. Subtle editorial footer metadata
+  // 9. Subtle editorial footer metadata
   const orderLabel = layout.order === 'ltr' ? '竖排左→右' : '竖排右→左';
   const fontLabel = cardFont.enPartner
     ? `${cardFont.name} + ${cardFont.enPartner.name}`
     : cardFont.name;
   ctx.save();
   ctx.textAlign = 'center';
-  ctx.fillStyle = rgbStr(palette.foliageTip, 0.54);
+  ctx.fillStyle = rgbStr(palette.foliageTip, 0.58);
   ctx.font = `400 21px ${sansFont}`;
-  ctx.fillText(`✦  ${palette.name}  ·  ${fontLabel}  ·  ${orderLabel}  ✦`, W / 2, 1812);
+  ctx.fillText(`✦  ${palette.name}  ·  ${fontLabel}  ·  ${orderLabel}  ✦`, W / 2, 1814);
   ctx.restore();
 
   if (typeof window !== 'undefined') {
