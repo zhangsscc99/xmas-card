@@ -202,14 +202,91 @@ export const PALETTE_MAP = Object.fromEntries(PALETTES.map((p) => [p.id, p]));
 export const DEFAULT_PALETTE_ID = 'rose';
 export const DEFAULT_CUSTOM_HEX = '#ff6b9d';
 
-export const DEFAULT_BLESSINGS = [
-  '圣诞快乐，岁岁常安',
-  '星光常伴，万事胜意',
-  '平安喜乐，不止今夜',
-  '冬夜温暖，所念皆如愿',
-  '星河璀璨，岁岁无忧',
-  '愿你冬日晴朗，万事顺意',
+/**
+ * Curated bilingual Christmas blessing pool (32 Chinese + 10 English = 42 total).
+ *
+ * - Chinese (32 entries, all <= 16 chars, 100% covered across all 9 bundled Chinese WOFF2 fonts):
+ *   Covers 4 distinct voices without AI clichés or repetitive "愿你…" phrasing:
+ *     - warm    (温柔 · 对爱人/家人, 8)
+ *     - concise (简洁 · 对同事/普通朋友, 8)
+ *     - poetic  (文艺 · 对闺蜜/自己, 8)
+ *     - playful (俏皮 · 对好友, 8)
+ * - English (10 entries, all <= 16 chars <= 34 chars, 100% covered by Caveat / Kalam / Sacramento):
+ *   Interleaved across the single "换一句" rotation pool in a 3-ZH / 1-EN rhythm (with 4-ZH
+ *   in the final two slots) so users naturally discover English handwritten wishes within 4 clicks.
+ */
+export const BLESSING_ENTRIES = [
+  // Group 1 (3 ZH + 1 EN)
+  { text: '圣诞快乐，岁岁常安', lang: 'zh', style: 'warm' },
+  { text: '平安喜乐，不止今夜', lang: 'zh', style: 'concise' },
+  { text: '漫天雪花，先落进你眼里', lang: 'zh', style: 'poetic' },
+  { text: 'Merry Christmas!', lang: 'en', style: 'classic' },
+
+  // Group 2 (3 ZH + 1 EN)
+  { text: '叮咚！你的冬日好运已到', lang: 'zh', style: 'playful' },
+  { text: '冬夜很长，还好有你在', lang: 'zh', style: 'warm' },
+  { text: '星光常伴，万事胜意', lang: 'zh', style: 'concise' },
+  { text: 'Love & Starlight', lang: 'en', style: 'warm' },
+
+  // Group 3 (3 ZH + 1 EN)
+  { text: '把一年的微光，折进这封信', lang: 'zh', style: 'poetic' },
+  { text: '圣诞快乐！明年一起暴富', lang: 'zh', style: 'playful' },
+  { text: '这棵树亮着，我也一直在', lang: 'zh', style: 'warm' },
+  { text: 'Warm & Bright', lang: 'en', style: 'concise' },
+
+  // Group 4 (3 ZH + 1 EN)
+  { text: '圣诞快乐，新岁顺意', lang: 'zh', style: 'concise' },
+  { text: '冬夜温暖，所念如愿', lang: 'zh', style: 'poetic' },
+  { text: '不许不开心，今晚我说了算', lang: 'zh', style: 'playful' },
+  { text: 'Peace & Wonder', lang: 'en', style: 'poetic' },
+
+  // Group 5 (3 ZH + 1 EN)
+  { text: '把今年最暖的星光留给你', lang: 'zh', style: 'warm' },
+  { text: '冬日晴朗，万事顺心', lang: 'zh', style: 'concise' },
+  { text: '山海远行，你自清风朗晴', lang: 'zh', style: 'poetic' },
+  { text: 'Stay Cozy & Kind', lang: 'en', style: 'warm' },
+
+  // Group 6 (3 ZH + 1 EN)
+  { text: '树都给你点亮了，快许个大愿', lang: 'zh', style: 'playful' },
+  { text: '天冷记得加衣，早点回家', lang: 'zh', style: 'warm' },
+  { text: '新岁安康，来年更好', lang: 'zh', style: 'concise' },
+  { text: 'Joy to Your Year', lang: 'en', style: 'concise' },
+
+  // Group 7 (3 ZH + 1 EN)
+  { text: '夜色温柔，正好照见心上光', lang: 'zh', style: 'poetic' },
+  { text: '吃好笑好，明天更比今天甜', lang: 'zh', style: 'playful' },
+  { text: '往后每个冬天，都一起过吧', lang: 'zh', style: 'warm' },
+  { text: 'Shine On Tonight', lang: 'en', style: 'poetic' },
+
+  // Group 8 (3 ZH + 1 EN)
+  { text: '雪落成诗，喜乐常在', lang: 'zh', style: 'concise' },
+  { text: '风雪再冷，心里也有花开', lang: 'zh', style: 'poetic' },
+  { text: '今晚暴富和暴美，你全都要', lang: 'zh', style: 'playful' },
+  { text: 'Magic in the Air', lang: 'en', style: 'playful' },
+
+  // Group 9 (4 ZH + 1 EN)
+  { text: '今夜的雪和星光，都偏爱你', lang: 'zh', style: 'warm' },
+  { text: '冬夜安暖，一切都好', lang: 'zh', style: 'concise' },
+  { text: '慢一点没关系，星光会等你', lang: 'zh', style: 'poetic' },
+  { text: '收下这棵树，来年好运翻天', lang: 'zh', style: 'playful' },
+  { text: 'Cheers to You!', lang: 'en', style: 'playful' },
+
+  // Group 10 (4 ZH + 1 EN)
+  { text: '不急着长大，平安开心就好', lang: 'zh', style: 'warm' },
+  { text: '星河长明，好运常来', lang: 'zh', style: 'concise' },
+  { text: '星河璀璨，人间值此一晚', lang: 'zh', style: 'poetic' },
+  { text: '别总忙个不停，今晚先开心', lang: 'zh', style: 'playful' },
+  { text: 'Sweet Winter Eve', lang: 'en', style: 'poetic' },
 ];
+
+export const DEFAULT_BLESSINGS = BLESSING_ENTRIES.map((entry) => entry.text);
+export const ZH_BLESSINGS = BLESSING_ENTRIES.filter((entry) => entry.lang === 'zh').map((e) => e.text);
+export const EN_BLESSINGS = BLESSING_ENTRIES.filter((entry) => entry.lang === 'en').map((e) => e.text);
+
+export function isEnglishBlessing(text) {
+  const s = String(text || '').trim();
+  return /[A-Za-z]/.test(s) && !/[\u4e00-\u9fff\u3400-\u4dbf]/.test(s);
+}
 
 // ==================== COLOR MATH & WCAG 2.1 CONTRAST ====================
 

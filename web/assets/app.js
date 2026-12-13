@@ -10,8 +10,11 @@ import {
   DEFAULT_FONT_ID,
   FONTS,
   ensureFontLoaded,
+  getBlessingFontStack,
+  getEnglishHandwritePartner,
   getFontById,
   getFontStack,
+  isEnglishText,
 } from './fonts.js';
 import {
   DEFAULT_BLESSINGS,
@@ -157,17 +160,19 @@ function applyThemeCss(paletteId) {
   sky.setPalette(p.id);
 }
 
-function applyCardFont(fontId) {
+function applyCardFont(fontId, blessingText = '') {
   const font = getFontById(fontId);
+  const includeEnPartner = isEnglishText(blessingText);
   const seq = ++fontApplySeq;
   body.dataset.font = font.id;
   body.dataset.fontReady = 'false';
 
-  const loadPromise = ensureFontLoaded(font.id)
+  const loadPromise = ensureFontLoaded(font.id, { includeEnPartner })
     .then(() => {
       if (seq === fontApplySeq) {
         document.documentElement.style.setProperty('--font-card', getFontStack(font.id));
         body.dataset.fontReady = 'true';
+        updateFontPreviewText();
       }
       return font;
     })
@@ -186,8 +191,14 @@ function applyCardFont(fontId) {
 function updateFontPreviewText() {
   if (!fontPreviewText) return;
   const previewName = inputName.value.trim() || '林晚';
-  const previewBlessing = inputBlessing.value.trim() || '圣诞快乐，岁岁常安';
+  const previewBlessing = inputBlessing.value.trim() || DEFAULT_BLESSINGS[0];
+  const previewFontId = selectedFontChoice === 'random' ? DEFAULT_FONT_ID : selectedFontChoice;
   fontPreviewText.textContent = `To ${previewName} · ${previewBlessing}`;
+  if (isEnglishText(previewBlessing)) {
+    fontPreviewText.style.fontFamily = getBlessingFontStack(previewFontId, previewBlessing);
+  } else {
+    fontPreviewText.style.removeProperty('font-family');
+  }
 }
 
 function showToast(message, durationMs = 2600) {
@@ -505,15 +516,16 @@ function selectFontChoice(choice, { loadFont = true } = {}) {
   if (selectedFontChoice === 'random') {
     fontCaption.textContent = '生成时随机揭晓';
     if (loadFont) {
-      applyCardFont(DEFAULT_FONT_ID);
+      applyCardFont(DEFAULT_FONT_ID, inputBlessing.value);
     }
   } else {
     const font = getFontById(selectedFontChoice);
     fontCaption.textContent = `${font.name} · ${font.tag}`;
     if (loadFont) {
-      applyCardFont(font.id);
+      applyCardFont(font.id, inputBlessing.value);
     }
   }
+  updateFontPreviewText();
 }
 
 function buildOrderButtons() {
@@ -619,7 +631,7 @@ function enterEnvelopeState(card, { syncUrl = true } = {}) {
   currentModel = buildTreeModel(card);
   body.dataset.order = normalizeColumnOrder(card.order);
   applyThemeCss(card.palette);
-  applyCardFont(card.font);
+  applyCardFont(card.font, card.blessing);
 
   envelopeRecipient.textContent = card.name;
   envelopeCard.classList.remove('is-opening', 'is-leaving');
@@ -649,7 +661,9 @@ function openEnvelopeToTree() {
   const palette = getPaletteById(currentCard.palette);
   const font = getFontById(currentCard.font);
   const orderLabel = currentCard.order === 'ltr' ? '竖排左→右' : '竖排右→左';
-  const fontLabel = font.enPartner ? `${font.name} + ${font.enPartner.name}` : font.name;
+  const enPartner =
+    font.enPartner || (isEnglishText(currentCard.blessing) ? getEnglishHandwritePartner(font.id) : null);
+  const fontLabel = enPartner ? `${font.name} + ${enPartner.name}` : font.name;
   treeMeta.textContent = `✦ ${palette.name} · ${fontLabel} · ${orderLabel} ✦`;
 
   // Ensure the card font is loaded before marking tree ready
@@ -920,6 +934,12 @@ function bindEvents() {
     enforceBlessingInputLimit({ showHintOnTrim: true });
     updateCharCounts();
     updateFontPreviewText();
+    if (isEnglishText(inputBlessing.value)) {
+      const previewFontId = selectedFontChoice === 'random' ? DEFAULT_FONT_ID : selectedFontChoice;
+      ensureFontLoaded(previewFontId, { includeEnPartner: true })
+        .then(() => updateFontPreviewText())
+        .catch(() => {});
+    }
     saveDraftSafe();
   });
 
@@ -933,11 +953,24 @@ function bindEvents() {
   }
 
   btnInspire.addEventListener('click', () => {
-    inputBlessing.value = DEFAULT_BLESSINGS[inspireIdx % DEFAULT_BLESSINGS.length];
-    inspireIdx += 1;
+    const total = DEFAULT_BLESSINGS.length;
+    const current = inputBlessing.value.trim();
+    let candidate = DEFAULT_BLESSINGS[inspireIdx % total];
+    inspireIdx = (inspireIdx + 1) % total;
+    if (candidate === current && total > 1) {
+      candidate = DEFAULT_BLESSINGS[inspireIdx % total];
+      inspireIdx = (inspireIdx + 1) % total;
+    }
+    inputBlessing.value = candidate;
     hideBlessingLimitHint();
     updateCharCounts();
     updateFontPreviewText();
+    if (isEnglishText(candidate)) {
+      const previewFontId = selectedFontChoice === 'random' ? DEFAULT_FONT_ID : selectedFontChoice;
+      ensureFontLoaded(previewFontId, { includeEnPartner: true })
+        .then(() => updateFontPreviewText())
+        .catch(() => {});
+    }
     saveDraftSafe();
   });
 
@@ -1103,8 +1136,11 @@ function init() {
     loadDraftSafe();
     updateCharCounts();
     updateFontPreviewText();
-    // Load only the selected font (default 'serif' on fresh visit; never preload the other 5)
-    applyCardFont(selectedFontChoice === 'random' ? DEFAULT_FONT_ID : selectedFontChoice);
+    // Load only the selected font (default 'serif' on fresh visit; never preload the other 8)
+    applyCardFont(
+      selectedFontChoice === 'random' ? DEFAULT_FONT_ID : selectedFontChoice,
+      inputBlessing.value
+    );
     setViewState('compose');
   }
 }

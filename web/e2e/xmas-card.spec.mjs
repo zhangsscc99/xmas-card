@@ -3,8 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { FONTS, HANDWRITE_FONTS, getExpectedFontFiles } from '../assets/fonts.js';
-import { DEFAULT_BLESSINGS, PALETTES } from '../assets/palettes.js';
+import {
+  FONTS,
+  HANDWRITE_FONTS,
+  getEnglishHandwritePartner,
+  getExpectedFontFiles,
+} from '../assets/fonts.js';
+import { DEFAULT_BLESSINGS, EN_BLESSINGS, PALETTES, ZH_BLESSINGS } from '../assets/palettes.js';
 import { MAX_BLESSING_LEN, MAX_NAME_LEN } from '../assets/url-state.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -832,18 +837,20 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
       ['noto-serif-sc.woff2', 'long-cang.woff2', 'caveat-latin.woff2'].sort()
     );
 
-    // Verify 16-char blessing limit & short presets (<= 14 chars)
+    // Verify 16-char blessing limit & presets (<= 16 chars)
     expect(MAX_NAME_LEN).toBe(16);
     expect(MAX_BLESSING_LEN).toBe(16);
     await expect(page.locator('#input-blessing')).toHaveAttribute('maxlength', '16');
     await expect(page.locator('#blessing-count')).toHaveText('0/16');
     for (const preset of DEFAULT_BLESSINGS) {
-      expect(Array.from(preset).length, `preset "${preset}" <= 14 chars`).toBeLessThanOrEqual(14);
+      expect(Array.from(preset).length, `preset "${preset}" <= 16 chars`).toBeLessThanOrEqual(
+        MAX_BLESSING_LEN
+      );
     }
     await page.locator('#btn-inspire').click();
     const inspiredVal = await page.locator('#input-blessing').inputValue();
     expect(Array.from(inspiredVal).length).toBeGreaterThan(0);
-    expect(Array.from(inspiredVal).length).toBeLessThanOrEqual(14);
+    expect(Array.from(inspiredVal).length).toBeLessThanOrEqual(MAX_BLESSING_LEN);
 
     // Fill card & enter envelope
     await page.locator('#input-name').fill('小星');
@@ -1742,6 +1749,235 @@ test.describe('H5 随机圣诞树贺卡 · 机器验收（自定取色板 + 蝴�
         `desktopDownload=${desktopBuf.length}B(1080x1920) ` +
         `treeButtons(remake=${Math.round(remakeBox.width)}x${Math.round(remakeBox.height)}@${Math.round(remakeBox.x)},` +
         `env=${Math.round(envelopeBox.width)}x${Math.round(envelopeBox.height)}@${Math.round(envelopeBox.x)},gap=${Math.round(envelopeBox.x - (remakeBox.x + remakeBox.width))}px)`
+    );
+  });
+
+  test('7. 祝福语库扩容（≥30中+≥8英≤16字）：换一句全轮换、随机3句英文命中手写体异hash零压树、390x844与1080x1920不溢出', async ({
+    browser,
+    baseURL,
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => consoleErrors.push(String(err)));
+
+    // 7a. Pool size & length assertions
+    expect(ZH_BLESSINGS.length).toBeGreaterThanOrEqual(30);
+    expect(EN_BLESSINGS.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(DEFAULT_BLESSINGS).size).toBe(DEFAULT_BLESSINGS.length);
+    for (const s of DEFAULT_BLESSINGS) {
+      expect(Array.from(s).length, `blessing "${s}" <= 16`).toBeLessThanOrEqual(MAX_BLESSING_LEN);
+    }
+    for (const s of EN_BLESSINGS) {
+      expect(s.length, `English blessing "${s}" <= 34`).toBeLessThanOrEqual(34);
+    }
+
+    // 7b. Click "换一句" (poolSize + 2) times -> never sticks/repeats consecutively, visits entire pool
+    await page.goto('/', { waitUntil: 'networkidle' });
+    await expect(page.locator('body')).toHaveAttribute('data-font-ready', 'true');
+
+    const clicks = DEFAULT_BLESSINGS.length + 2;
+    const collected = [];
+    for (let i = 0; i < clicks; i++) {
+      await page.locator('#btn-inspire').click();
+      const val = await page.locator('#input-blessing').inputValue();
+      expect(val.length).toBeGreaterThan(0);
+      expect(Array.from(val).length).toBeLessThanOrEqual(MAX_BLESSING_LEN);
+      if (i > 0) {
+        expect(val, `click #${i + 1} must not repeat previous sentence "${collected[i - 1]}"`).not.toBe(
+          collected[i - 1]
+        );
+      }
+      collected.push(val);
+    }
+    const uniqueCollected = new Set(collected);
+    expect(uniqueCollected.size).toBe(DEFAULT_BLESSINGS.length);
+    for (const item of DEFAULT_BLESSINGS) {
+      expect(uniqueCollected.has(item), `pool item "${item}" must be reached by 换一句`).toBe(true);
+    }
+
+    // Empty blessing default must come from DEFAULT_BLESSINGS
+    const emptyCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+    const emptyPage = await emptyCtx.newPage();
+    await emptyPage.goto(`${baseURL}/?n=${encodeURIComponent('小星')}&c=rose&f=longcang&s=emptydef2026`, {
+      waitUntil: 'networkidle',
+    });
+    await emptyPage.locator('#envelope-card').click();
+    await emptyPage.waitForFunction(
+      () => document.body.dataset.state === 'tree' && document.body.dataset.treeReady === 'true',
+      { timeout: 2500 }
+    );
+    const fallbackBlessing = await emptyPage.evaluate(() =>
+      window.__XMAS_LAYOUT__.columns
+        .filter((c) => c.role === 'blessing')
+        .map((c) => c.rawText)
+        .join('')
+    );
+    expect(DEFAULT_BLESSINGS.includes(fallbackBlessing)).toBe(true);
+    await emptyCtx.close();
+
+    // 7c. Randomly sample 3 distinct English blessings -> verify handwritten English font hit,
+    // pairwise distinct poster hashes, zero tree luminous pixel intersection, and zero overflow
+    const shuffledEn = [...EN_BLESSINGS];
+    for (let i = shuffledEn.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(i + 1);
+      [shuffledEn[i], shuffledEn[j]] = [shuffledEn[j], shuffledEn[i]];
+    }
+    const sampled3 = shuffledEn.slice(0, 3);
+    const sameFontPosterHashes = new Set();
+    const sampledReports = [];
+
+    // First verify all 3 sampled English blessings with the SAME font/seed/palette -> pairwise distinct poster hashes
+    const baseFontId = 'longcang';
+    const basePartner = getEnglishHandwritePartner(baseFontId);
+    for (const enText of sampled3) {
+      const q =
+        `/?n=${encodeURIComponent('林晚')}&m=${encodeURIComponent(enText)}` +
+        `&c=rose&f=${baseFontId}&d=rtl&s=enbless2026`;
+      const res = await openShareUrlAndCollectHashes(browser, baseURL, q, {
+        exportPoster: true,
+        fontFamily: 'XmasLongCang',
+        enPartnerFamily: basePartner.family,
+      });
+
+      expect(res.consoleErrors).toEqual([]);
+      expect(res.treeFontInfo.enCheckOk, `document.fonts.check for ${basePartner.family}`).toBe(true);
+      expect(res.treeFontInfo.blessingFamily).toContain(basePartner.family);
+      assertCenteredOverlayGeometryClean(res.geometry, res.metrics);
+      expect(res.posterDims).toEqual({ width: 1080, height: 1920 });
+      expect(res.posterBytes).toBeGreaterThan(MIN_PNG_BYTES);
+      expect(res.posterOverlapAudit.luminousInBox).toBe(0);
+      expect(res.posterOverlapAudit.brightInBox).toBe(0);
+      expect(res.posterOverlapAudit.minHorizontalGapPx).toBeGreaterThan(0);
+
+      // Poster textBox strictly inside 1080x1920 and clear of forbidden zones
+      const pLayout = res.posterLayout;
+      expect(pLayout.blessingIsEnglish).toBe(true);
+      expect(pLayout.blessingEnPartner).toBe(basePartner.family);
+      expect(pLayout.textBox.left).toBeGreaterThanOrEqual(0);
+      expect(pLayout.textBox.top).toBeGreaterThanOrEqual(0);
+      expect(pLayout.textBox.right).toBeLessThanOrEqual(pLayout.textZone.right + 1);
+      expect(pLayout.textBox.bottom).toBeLessThanOrEqual(1920);
+      expect(rectsOverlap(pLayout.textBox, pLayout.forbiddenZones.topper)).toBe(false);
+      expect(rectsOverlap(pLayout.textBox, pLayout.forbiddenZones.trunkAxis)).toBe(false);
+      expect(rectsOverlap(pLayout.textBox, pLayout.forbiddenZones.giftBase)).toBe(false);
+
+      sameFontPosterHashes.add(res.posterHash);
+      sampledReports.push(
+        `"${enText}"(${enText.length}c,hash=${res.posterHash.slice(0, 10)},liveBox=${Math.round(res.geometry.textBox.width)}x${Math.round(res.geometry.textBox.height)},posterBox=${Math.round(pLayout.textBox.width)}x${Math.round(pLayout.textBox.height)})`
+      );
+    }
+    expect(sameFontPosterHashes.size).toBe(3);
+
+    // 7d. Verify all 3 English handwritten partners (Caveat / Kalam / Sacramento) across both
+    // handwritten & non-handwrite (default serif) Chinese fonts, plus real DOM rotated-span non-overflow
+    // on BOTH 390x844 and 1080x1920 viewports!
+    const partnerMatrix = [
+      { fontId: 'longcang', enText: sampled3[0], expectedPartner: 'XmasCaveat' },
+      { fontId: 'yozai', enText: sampled3[1], expectedPartner: 'XmasKalam' },
+      { fontId: 'serif', enText: sampled3[2], expectedPartner: 'XmasSacramento' },
+    ];
+    const partnerAuditSummary = [];
+
+    for (const item of partnerMatrix) {
+      for (const vp of [
+        { label: '390x844', width: 390, height: 844, dpr: 2, isMobile: true, hasTouch: true },
+        { label: '1080x1920', width: 1080, height: 1920, dpr: 1, isMobile: false, hasTouch: false },
+      ]) {
+        const ctx = await browser.newContext({
+          viewport: { width: vp.width, height: vp.height },
+          deviceScaleFactor: vp.dpr,
+          isMobile: vp.isMobile,
+          hasTouch: vp.hasTouch,
+        });
+        const p = await ctx.newPage();
+        const errs = [];
+        p.on('console', (m) => {
+          if (m.type() === 'error') errs.push(m.text());
+        });
+        p.on('pageerror', (e) => errs.push(String(e)));
+
+        const q =
+          `${baseURL}/?n=${encodeURIComponent('小星')}&m=${encodeURIComponent(item.enText)}` +
+          `&c=champagne&f=${item.fontId}&d=rtl&s=enmat2026`;
+        await p.goto(q, { waitUntil: 'networkidle' });
+        await expect(p.locator('body')).toHaveAttribute('data-font-ready', 'true');
+        await p.locator('#envelope-card').click();
+        await p.waitForFunction(
+          () => document.body.dataset.state === 'tree' && document.body.dataset.treeReady === 'true',
+          { timeout: 2500 }
+        );
+
+        // Verify document.fonts.check + zero tofu for actual English blessing in its paired handwritten font
+        const tofuCheck = await checkNoTofuRendered(p, item.expectedPartner, item.enText);
+        expect(tofuCheck.checkOk, `${item.fontId}->${item.expectedPartner} fonts.check`).toBe(true);
+        expect(tofuCheck.anyBlank).toBe(false);
+        expect(tofuCheck.anyTofu).toBe(false);
+
+        const domEnAudit = await p.evaluate(() => {
+          const layout = window.__XMAS_LAYOUT__;
+          const blessEl = document.getElementById('tree-blessing');
+          const rotEl = blessEl.querySelector('.v-rotated-en-sentence');
+          const bRect = blessEl.getBoundingClientRect();
+          const rRect = rotEl ? rotEl.getBoundingClientRect() : null;
+          return {
+            blessingFontFamily: getComputedStyle(blessEl).fontFamily,
+            rotFontFamily: rotEl ? getComputedStyle(rotEl).fontFamily : '',
+            bRect: {
+              left: bRect.left,
+              right: bRect.right,
+              top: bRect.top,
+              bottom: bRect.bottom,
+              width: bRect.width,
+              height: bRect.height,
+            },
+            rRect: rRect
+              ? {
+                  left: rRect.left,
+                  right: rRect.right,
+                  top: rRect.top,
+                  bottom: rRect.bottom,
+                  width: rRect.width,
+                  height: rRect.height,
+                }
+              : null,
+            textZone: layout.textZone,
+            treeContourMinX: layout.treeContourMinXInTextRows,
+          };
+        });
+
+        expect(domEnAudit.blessingFontFamily).toContain(item.expectedPartner);
+        expect(domEnAudit.rotFontFamily).toContain(item.expectedPartner);
+        expect(domEnAudit.rRect).not.toBeNull();
+        // Rotated English text real DOM rect must NOT overflow viewport or cross into tree contour
+        expect(domEnAudit.rRect.left).toBeGreaterThanOrEqual(0);
+        expect(domEnAudit.rRect.top).toBeGreaterThanOrEqual(0);
+        expect(domEnAudit.rRect.right).toBeLessThanOrEqual(vp.width);
+        expect(domEnAudit.rRect.bottom).toBeLessThanOrEqual(vp.height);
+        expect(domEnAudit.rRect.right).toBeLessThan(domEnAudit.treeContourMinX);
+
+        const geo = await getVerticalGeometryReport(p);
+        const metrics = await getTreeCanvasMetrics(p);
+        assertCenteredOverlayGeometryClean(geo, metrics);
+        expect(errs).toEqual([]);
+
+        if (vp.label === '390x844' || item.fontId === 'serif') {
+          partnerAuditSummary.push(
+            `${item.fontId}->${item.expectedPartner}@${vp.label}(rot=${Math.round(domEnAudit.rRect.width)}x${Math.round(domEnAudit.rRect.height)},gap=${metrics.minHorizontalGapCss}px)`
+          );
+        }
+        await ctx.close();
+      }
+    }
+
+    expect(consoleErrors).toEqual([]);
+    console.log(
+      `[METRICS-BLESSINGS] pool=${DEFAULT_BLESSINGS.length}(zh=${ZH_BLESSINGS.length},en=${EN_BLESSINGS.length}) ` +
+        `inspireClicks=${clicks}->unique=${uniqueCollected.size} ` +
+        `sampled3UniquePosterHash=${sameFontPosterHashes.size}/3 [${sampledReports.join('; ')}] ` +
+        `partners=[${partnerAuditSummary.join('; ')}]`
     );
   });
 });
