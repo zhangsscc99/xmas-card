@@ -1,4 +1,5 @@
-// 随机圣诞树贺卡：预设清单、自定义主色状态、手写字体与列序、确定性随机种子、树几何生成与双场景共享状态。
+// 随机圣诞树贺卡：预设清单、42 句分组祝福语库（中 32 + 英 10，全部 <=16 字）、
+// 自定义主色状态、手写字体、确定性随机种子、树几何生成与双场景共享状态。
 // Feed 与详情页共同导入本模块，切换场景时自动保留当前已选预设与进度。
 
 import {
@@ -17,7 +18,7 @@ import {
   getPaletteById,
 } from './palettes.js';
 import { HANDWRITE_FONTS, DEFAULT_FONT_ID } from './fonts.js';
-import { DEFAULT_COLUMN_ORDER, MAX_BLESSING_CHARS, normalizeColumnOrder } from './vertical-layout.js';
+import { MAX_BLESSING_CHARS } from './card-layout.js';
 
 export { PALETTES, HANDWRITE_FONTS, MAX_BLESSING_CHARS };
 
@@ -30,46 +31,113 @@ export const NAMES = [
   { id: 'zhiyou', label: '挚友', sub: '圣诞快乐' },
 ];
 
-// 全部 6 条祝福语均严格 <= 16 字，且 100% 覆盖于 3 款随包手写 TTF 子集中（零缺字/零方框），
-// 其中第 6 条为精确 16 字边界祝福（含数字 2026 与中文标点），用于体验自动拆列与标点竖排效果。
-export const GREETINGS = [
-  {
-    id: 'peace',
-    short: '平安喜乐\n万事胜意',
-    compact: '平安喜乐，万事胜意',
-    full: '愿这棵星光树，带给你平安喜乐！',
-  },
-  {
-    id: 'stars',
-    short: '愿星光伴你\n温暖过冬',
-    compact: '愿星光伴你温暖过冬',
-    full: '愿星光伴你温暖过冬！',
-  },
-  {
-    id: 'lucky',
-    short: '好运常伴\n岁岁如愿',
-    compact: '好运常伴，岁岁如愿',
-    full: '满树许愿星，祝你好运常伴！',
-  },
-  {
-    id: 'sparkle',
-    short: '常伴所爱\n闪闪发光',
-    compact: '常伴所爱，闪闪发光',
-    full: '愿你常伴所爱，一直闪闪发光！',
-  },
-  {
-    id: 'sweet',
-    short: '冬天快乐\n天天开心',
-    compact: '冬天快乐，天天开心',
-    full: '把星河藏进信封，祝你圣诞快乐！',
-  },
-  {
-    id: 'reunion',
-    short: '星夜长明\n2026所念如愿',
-    compact: '星夜长明，所念如愿',
-    full: '星夜长明，愿你2026所念如愿！',
-  },
+// 5 个语气/语言分组（先选组、再选句，每页 4 句）：温柔 8 / 简洁 8 / 文艺 8 / 调皮 8 / 英文 10 = 42 句
+export const BLESSING_GROUPS = [
+  { id: 'warm', label: '温柔', tag: '爱人/家人', lang: 'zh' },
+  { id: 'concise', label: '简洁', tag: '同事/朋友', lang: 'zh' },
+  { id: 'poetic', label: '文艺', tag: '诗意冬夜', lang: 'zh' },
+  { id: 'playful', label: '调皮', tag: '好友趣祝', lang: 'zh' },
+  { id: 'en', label: '英文', tag: '手写英文', lang: 'en' },
 ];
+
+export const GREETING_PAGE_SIZE = 4;
+
+// 与网页版 web/assets/palettes.js 完全同步的 42 句中英混合祝福池（中 32 + 英 10，全部 <= 16 字）
+export const GREETINGS = [
+  // Group 1 (3 ZH + 1 EN)
+  { id: 'zh_warm_1', full: '圣诞快乐，岁岁常安', lang: 'zh', style: 'warm', group: 'warm' },
+  { id: 'zh_concise_1', full: '平安喜乐，不止今夜', lang: 'zh', style: 'concise', group: 'concise' },
+  { id: 'zh_poetic_1', full: '漫天雪花，先落进你眼里', lang: 'zh', style: 'poetic', group: 'poetic' },
+  { id: 'en_1', full: 'Merry Christmas!', lang: 'en', style: 'classic', group: 'en' },
+
+  // Group 2 (3 ZH + 1 EN)
+  { id: 'zh_playful_1', full: '叮咚！你的冬日好运已到', lang: 'zh', style: 'playful', group: 'playful' },
+  { id: 'zh_warm_2', full: '冬夜很长，还好有你在', lang: 'zh', style: 'warm', group: 'warm' },
+  { id: 'zh_concise_2', full: '星光常伴，万事胜意', lang: 'zh', style: 'concise', group: 'concise' },
+  { id: 'en_2', full: 'Love & Starlight', lang: 'en', style: 'warm', group: 'en' },
+
+  // Group 3 (3 ZH + 1 EN)
+  { id: 'zh_poetic_2', full: '把一年的微光，折进这封信', lang: 'zh', style: 'poetic', group: 'poetic' },
+  { id: 'zh_playful_2', full: '圣诞快乐！明年一起暴富', lang: 'zh', style: 'playful', group: 'playful' },
+  { id: 'zh_warm_3', full: '这棵树亮着，我也一直在', lang: 'zh', style: 'warm', group: 'warm' },
+  { id: 'en_3', full: 'Warm & Bright', lang: 'en', style: 'concise', group: 'en' },
+
+  // Group 4 (3 ZH + 1 EN)
+  { id: 'zh_concise_3', full: '圣诞快乐，新岁顺意', lang: 'zh', style: 'concise', group: 'concise' },
+  { id: 'zh_poetic_3', full: '冬夜温暖，所念如愿', lang: 'zh', style: 'poetic', group: 'poetic' },
+  { id: 'zh_playful_3', full: '不许不开心，今晚我说了算', lang: 'zh', style: 'playful', group: 'playful' },
+  { id: 'en_4', full: 'Peace & Wonder', lang: 'en', style: 'poetic', group: 'en' },
+
+  // Group 5 (3 ZH + 1 EN)
+  { id: 'zh_warm_4', full: '把今年最暖的星光留给你', lang: 'zh', style: 'warm', group: 'warm' },
+  { id: 'zh_concise_4', full: '冬日晴朗，万事顺心', lang: 'zh', style: 'concise', group: 'concise' },
+  { id: 'zh_poetic_4', full: '山海远行，你自清风朗晴', lang: 'zh', style: 'poetic', group: 'poetic' },
+  { id: 'en_5', full: 'Stay Cozy & Kind', lang: 'en', style: 'warm', group: 'en' },
+
+  // Group 6 (3 ZH + 1 EN)
+  { id: 'zh_playful_4', full: '树都给你点亮了，快许个大愿', lang: 'zh', style: 'playful', group: 'playful' },
+  { id: 'zh_warm_5', full: '天冷记得加衣，早点回家', lang: 'zh', style: 'warm', group: 'warm' },
+  { id: 'zh_concise_5', full: '新岁安康，来年更好', lang: 'zh', style: 'concise', group: 'concise' },
+  { id: 'en_6', full: 'Joy to Your Year', lang: 'en', style: 'concise', group: 'en' },
+
+  // Group 7 (3 ZH + 1 EN)
+  { id: 'zh_poetic_5', full: '夜色温柔，正好照见心上光', lang: 'zh', style: 'poetic', group: 'poetic' },
+  { id: 'zh_playful_5', full: '吃好笑好，明天更比今天甜', lang: 'zh', style: 'playful', group: 'playful' },
+  { id: 'zh_warm_6', full: '往后每个冬天，都一起过吧', lang: 'zh', style: 'warm', group: 'warm' },
+  { id: 'en_7', full: 'Shine On Tonight', lang: 'en', style: 'poetic', group: 'en' },
+
+  // Group 8 (3 ZH + 1 EN)
+  { id: 'zh_concise_6', full: '雪落成诗，喜乐常在', lang: 'zh', style: 'concise', group: 'concise' },
+  { id: 'zh_poetic_6', full: '风雪再冷，心里也有花开', lang: 'zh', style: 'poetic', group: 'poetic' },
+  { id: 'zh_playful_6', full: '今晚暴富和暴美，你全都要', lang: 'zh', style: 'playful', group: 'playful' },
+  { id: 'en_8', full: 'Magic in the Air', lang: 'en', style: 'playful', group: 'en' },
+
+  // Group 9 (4 ZH + 1 EN)
+  { id: 'zh_warm_7', full: '今夜的雪和星光，都偏爱你', lang: 'zh', style: 'warm', group: 'warm' },
+  { id: 'zh_concise_7', full: '冬夜安暖，一切都好', lang: 'zh', style: 'concise', group: 'concise' },
+  { id: 'zh_poetic_7', full: '慢一点没关系，星光会等你', lang: 'zh', style: 'poetic', group: 'poetic' },
+  { id: 'zh_playful_7', full: '收下这棵树，来年好运翻天', lang: 'zh', style: 'playful', group: 'playful' },
+  { id: 'en_9', full: 'Cheers to You!', lang: 'en', style: 'playful', group: 'en' },
+
+  // Group 10 (4 ZH + 1 EN)
+  { id: 'zh_warm_8', full: '不急着长大，平安开心就好', lang: 'zh', style: 'warm', group: 'warm' },
+  { id: 'zh_concise_8', full: '星河长明，好运常来', lang: 'zh', style: 'concise', group: 'concise' },
+  { id: 'zh_poetic_8', full: '星河璀璨，人间值此一晚', lang: 'zh', style: 'poetic', group: 'poetic' },
+  { id: 'zh_playful_8', full: '别总忙个不停，今晚先开心', lang: 'zh', style: 'playful', group: 'playful' },
+  { id: 'en_10', full: 'Sweet Winter Eve', lang: 'en', style: 'poetic', group: 'en' },
+];
+
+// 兼容旧版 6 句云档 ID 映射，平滑迁移不报错
+const LEGACY_GREETING_ID_MAP = {
+  peace: 'zh_concise_1',
+  stars: 'zh_warm_2',
+  lucky: 'zh_concise_2',
+  sparkle: 'zh_warm_4',
+  sweet: 'zh_warm_1',
+  reunion: 'zh_poetic_3',
+};
+
+export function getGreetingsByGroup(groupId) {
+  const list = [];
+  for (let i = 0; i < GREETINGS.length; i++) {
+    if (GREETINGS[i].group === groupId) {
+      list.push({ globalIndex: i, item: GREETINGS[i] });
+    }
+  }
+  return list;
+}
+
+export function getGroupPageCount(groupId) {
+  const items = getGreetingsByGroup(groupId);
+  return Math.max(1, Math.ceil(items.length / GREETING_PAGE_SIZE));
+}
+
+export function getGreetingGroupMeta(groupId) {
+  for (let i = 0; i < BLESSING_GROUPS.length; i++) {
+    if (BLESSING_GROUPS[i].id === groupId) return BLESSING_GROUPS[i];
+  }
+  return BLESSING_GROUPS[0];
+}
 
 // FNV-1a 32-bit 确定性哈希：名字、配色（含定制 HEX）、祝福任一改变都会改变种子
 export function deriveSeed(nameId, paletteId, greetingId) {
@@ -102,6 +170,11 @@ export function findById(list, id) {
   return idx >= 0 ? idx : 0;
 }
 
+export function findGreetingIndexById(rawId) {
+  const mapped = LEGACY_GREETING_ID_MAP[rawId] || rawId;
+  return findById(GREETINGS, mapped);
+}
+
 function coneRadiusAt(v, tierCount, lobeAmp) {
   const base = 0.025 + 0.975 * Math.pow(v, 0.88);
   const tierWave = Math.sin(v * tierCount * Math.PI * 2 - Math.PI * 0.45);
@@ -114,7 +187,7 @@ function coneRadiusAt(v, tierCount, lobeAmp) {
 export function buildTreeSpec(nameId, paletteId, greetingId) {
   const name = NAMES[findById(NAMES, nameId)];
   const palette = getPaletteById(paletteId);
-  const greeting = GREETINGS[findById(GREETINGS, greetingId)];
+  const greeting = GREETINGS[findGreetingIndexById(greetingId)];
   const seed = deriveSeed(name.id, palette.id, greeting.id);
   const rng = createRng(seed);
 
@@ -139,7 +212,7 @@ export function buildTreeSpec(nameId, paletteId, greetingId) {
     });
   }
 
-  // 2. 树体四层层次松针星屑（680 颗，按深暗核 → 深枝 → 亮中层 → 霜白尖分层）
+  // 2. 树体四层层次松针星屑（680 颗）
   const foliage = [];
   const foliageCount = 680;
   for (let i = 0; i < foliageCount; i++) {
@@ -288,8 +361,9 @@ export const cardState = {
   customL: defaultHsl.l,
   customHex: DEFAULT_CUSTOM_HEX,
   greetingIndex: 0,
+  greetingGroup: GREETINGS[0].group,
+  greetingPage: 0,
   fontIndex: 0,
-  columnOrder: DEFAULT_COLUMN_ORDER,
   activeTab: 0, // 0: 名字, 1: 配色, 2: 祝福, 3: 字体
   phase: 'select', // 'select' | 'envelope' | 'tree'
   opening: false,
@@ -300,6 +374,14 @@ export const cardState = {
 
 let cachedSpecKey = '';
 let cachedSpec = null;
+
+function syncGroupAndPageForGreeting(globalIdx) {
+  const item = GREETINGS[globalIdx % GREETINGS.length];
+  cardState.greetingGroup = item.group;
+  const list = getGreetingsByGroup(item.group);
+  const pos = list.findIndex(function (e) { return e.globalIndex === globalIdx; });
+  cardState.greetingPage = pos >= 0 ? Math.floor(pos / GREETING_PAGE_SIZE) : 0;
+}
 
 export function getCustomHex() {
   if (cardState.customHex) return cardState.customHex;
@@ -320,14 +402,12 @@ export function getSelection() {
   const palette = getEffectivePalette();
   const greeting = GREETINGS[cardState.greetingIndex % GREETINGS.length];
   const font = HANDWRITE_FONTS[cardState.fontIndex % HANDWRITE_FONTS.length];
-  const columnOrder = normalizeColumnOrder(cardState.columnOrder);
   const seed = deriveSeed(name.id, palette.id, greeting.id);
   return {
     name,
     palette,
     greeting,
     font,
-    columnOrder,
     seed,
     code: formatSeedCode(seed),
   };
@@ -387,20 +467,42 @@ export function toggleCustomColorOpen(force) {
 }
 
 export function selectGreeting(index) {
-  cardState.greetingIndex = ((index % GREETINGS.length) + GREETINGS.length) % GREETINGS.length;
+  const norm = ((index % GREETINGS.length) + GREETINGS.length) % GREETINGS.length;
+  cardState.greetingIndex = norm;
+  syncGroupAndPageForGreeting(norm);
+}
+
+export function selectGreetingGroup(groupId) {
+  const meta = getGreetingGroupMeta(groupId);
+  cardState.greetingGroup = meta.id;
+  cardState.greetingPage = 0;
+}
+
+export function setGreetingPage(page) {
+  const count = getGroupPageCount(cardState.greetingGroup);
+  cardState.greetingPage = ((page % count) + count) % count;
+}
+
+export function nextGreetingPage() {
+  setGreetingPage(cardState.greetingPage + 1);
+}
+
+export function prevGreetingPage() {
+  setGreetingPage(cardState.greetingPage - 1);
+}
+
+export function pickRandomGreeting(randomFn) {
+  const rand = typeof randomFn === 'function' ? randomFn : Math.random;
+  let next = Math.floor(rand() * GREETINGS.length) % GREETINGS.length;
+  if (next === cardState.greetingIndex) {
+    next = (cardState.greetingIndex + 1) % GREETINGS.length;
+  }
+  selectGreeting(next);
+  return GREETINGS[next];
 }
 
 export function selectFont(index) {
   cardState.fontIndex = ((index % HANDWRITE_FONTS.length) + HANDWRITE_FONTS.length) % HANDWRITE_FONTS.length;
-}
-
-export function setColumnOrder(order) {
-  cardState.columnOrder = normalizeColumnOrder(order);
-}
-
-export function toggleColumnOrder() {
-  cardState.columnOrder = cardState.columnOrder === 'ltr' ? 'rtl' : 'ltr';
-  return cardState.columnOrder;
 }
 
 export function cyclePalette() {
@@ -422,6 +524,12 @@ export function generateCard() {
   cardState.openProgress = 0;
   cardState.generatedCount += 1;
   return getCurrentTreeSpec();
+}
+
+export function closeEnvelope() {
+  cardState.phase = 'envelope';
+  cardState.opening = false;
+  cardState.openProgress = 0;
 }
 
 export function startOpenEnvelope() {
@@ -467,7 +575,7 @@ export function regenerateCard(randomFn) {
   cardState.paletteIndex = nextPalette;
   cardState.useCustomColor = false;
   cardState.customColorOpen = false;
-  cardState.greetingIndex = nextGreeting;
+  selectGreeting(nextGreeting);
   cardState.phase = 'select';
   cardState.activeTab = 0;
   cardState.opening = false;
@@ -483,7 +591,6 @@ export function exportProgressSnapshot() {
     paletteId: sel.palette.id,
     greetingId: sel.greeting.id,
     fontId: sel.font.id,
-    columnOrder: sel.columnOrder,
   };
 }
 
@@ -506,8 +613,9 @@ export function restoreProgressSnapshot(record) {
         cardState.paletteIndex = findById(PALETTES, record.paletteId);
       }
     }
-    if (typeof record.greetingId === 'string') cardState.greetingIndex = findById(GREETINGS, record.greetingId);
+    if (typeof record.greetingId === 'string') {
+      selectGreeting(findGreetingIndexById(record.greetingId));
+    }
     if (typeof record.fontId === 'string') cardState.fontIndex = findById(HANDWRITE_FONTS, record.fontId);
-    if (typeof record.columnOrder === 'string') cardState.columnOrder = normalizeColumnOrder(record.columnOrder);
   }
 }
