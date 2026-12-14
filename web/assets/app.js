@@ -39,12 +39,7 @@ import {
   encodeCardToSearch,
   parseCardFromSearch,
 } from './url-state.js';
-import {
-  COLUMN_ORDERS,
-  DEFAULT_COLUMN_ORDER,
-  normalizeColumnOrder,
-  renderVerticalTextToDom,
-} from './vertical-layout.js';
+import { renderHorizontalTextToDom } from './card-layout.js';
 
 const DRAFT_KEY = 'xmas-card-compose-draft-v1';
 
@@ -82,8 +77,6 @@ const valLight = document.getElementById('val-light');
 const fontGrid = document.getElementById('font-grid');
 const fontCaption = document.getElementById('font-caption');
 const fontPreviewText = document.getElementById('font-preview-text');
-const orderGrid = document.getElementById('order-grid');
-const orderCaption = document.getElementById('order-caption');
 const btnInspire = document.getElementById('btn-inspire');
 
 const envelopeCard = document.getElementById('envelope-card');
@@ -92,7 +85,7 @@ const btnEnvEdit = document.getElementById('btn-env-edit');
 const btnEnvShare = document.getElementById('btn-env-share');
 
 const treeCanvas = document.getElementById('tree-canvas');
-const treeVerticalText = document.getElementById('tree-vertical-text');
+const treeHeaderText = document.getElementById('tree-header-text');
 const treeMeta = document.getElementById('tree-meta');
 const btnTreeRemake = document.getElementById('btn-tree-remake');
 const btnTreeEnvelope = document.getElementById('btn-tree-envelope');
@@ -125,7 +118,6 @@ let customHsl = (() => {
 })();
 let customHex = DEFAULT_CUSTOM_HEX;
 let selectedFontChoice = DEFAULT_FONT_ID;
-let selectedOrderChoice = DEFAULT_COLUMN_ORDER;
 let currentCard = null;
 let currentModel = null;
 let inspireIdx = 0;
@@ -278,7 +270,6 @@ function saveDraftSafe() {
         paletteChoice: selectedPaletteChoice,
         customHex,
         fontChoice: selectedFontChoice,
-        orderChoice: selectedOrderChoice,
       })
     );
   } catch {
@@ -305,9 +296,6 @@ function loadDraftSafe() {
     }
     if (typeof parsed.fontChoice === 'string') {
       selectFontChoice(parsed.fontChoice);
-    }
-    if (typeof parsed.orderChoice === 'string') {
-      selectOrderChoice(parsed.orderChoice);
     }
   } catch {
     // Ignore malformed draft
@@ -538,62 +526,10 @@ function selectFontChoice(choice, { loadFont = true } = {}) {
   updateFontPreviewText();
 }
 
-function buildOrderButtons() {
-  if (!orderGrid) return;
-  orderGrid.innerHTML = '';
-  const subLabels = {
-    rtl: 'To 名靠树 · 祝福向左',
-    ltr: 'To 名居左 · 祝福靠树',
-  };
-
-  for (const opt of COLUMN_ORDERS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'order-btn';
-    btn.dataset.orderChoice = opt.id;
-    btn.setAttribute('role', 'radio');
-    btn.setAttribute('aria-checked', 'false');
-
-    const nameSpan = document.createElement('span');
-    nameSpan.className = 'order-btn-name';
-    nameSpan.textContent = opt.name;
-
-    const subSpan = document.createElement('span');
-    subSpan.className = 'order-btn-sub';
-    subSpan.textContent = subLabels[opt.id] || opt.shortName;
-
-    btn.append(nameSpan, subSpan);
-    btn.addEventListener('click', () => {
-      selectOrderChoice(opt.id);
-      saveDraftSafe();
-    });
-    orderGrid.appendChild(btn);
-  }
-}
-
-function selectOrderChoice(choice) {
-  selectedOrderChoice = normalizeColumnOrder(choice);
-  body.dataset.order = selectedOrderChoice;
-
-  if (orderGrid) {
-    const buttons = orderGrid.querySelectorAll('.order-btn');
-    for (const btn of buttons) {
-      const active = btn.dataset.orderChoice === selectedOrderChoice;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-checked', active ? 'true' : 'false');
-    }
-  }
-
-  if (orderCaption) {
-    const info = COLUMN_ORDERS.find((o) => o.id === selectedOrderChoice) || COLUMN_ORDERS[0];
-    orderCaption.textContent = info.name;
-  }
-}
-
 function renderCurrentTree(progress = 1) {
   if (!currentModel || !currentCard) return null;
   const layout = renderTreeCanvas(treeCanvas, currentModel, progress);
-  renderVerticalTextToDom(treeVerticalText, layout, currentCard);
+  renderHorizontalTextToDom(treeHeaderText, layout, currentCard);
   return layout;
 }
 
@@ -619,7 +555,6 @@ function enterComposeState({ resetUrl = true, prefillFromCurrent = false } = {})
     inputBlessing.value = currentCard.blessing;
     selectPaletteChoice(currentCard.palette);
     selectFontChoice(currentCard.font);
-    selectOrderChoice(currentCard.order);
     updateCharCounts();
     updateFontPreviewText();
   }
@@ -641,7 +576,6 @@ function enterEnvelopeState(card, { syncUrl = true } = {}) {
 
   currentCard = card;
   currentModel = buildTreeModel(card);
-  body.dataset.order = normalizeColumnOrder(card.order);
   applyThemeCss(card.palette);
   applyCardFont(card.font, card.blessing);
 
@@ -672,11 +606,10 @@ function openEnvelopeToTree() {
   // Populate tree screen metadata before reveal
   const palette = getPaletteById(currentCard.palette);
   const font = getFontById(currentCard.font);
-  const orderLabel = currentCard.order === 'ltr' ? '竖排左→右' : '竖排右→左';
   const enPartner =
     font.enPartner || (isEnglishText(currentCard.blessing) ? getEnglishHandwritePartner(font.id) : null);
   const fontLabel = enPartner ? `${font.name} + ${enPartner.name}` : font.name;
-  treeMeta.textContent = `✦ ${palette.name} · ${fontLabel} · ${orderLabel} ✦`;
+  treeMeta.textContent = `✦ ${palette.name} · ${fontLabel} ✦`;
 
   // Ensure the card font is loaded before marking tree ready
   const fontReadyPromise = activeFontPromise;
@@ -692,7 +625,7 @@ function openEnvelopeToTree() {
     viewTree.hidden = false;
     viewTree.classList.add('is-visible');
 
-    // Mount vertical handwritten columns aligned to the centered tree canvas
+    // Mount horizontal greeting header aligned above the centered tree canvas
     renderCurrentTree(0.02);
 
     // Run smooth 60fps reveal animation (0 -> 1 over 680ms) settling on exact progress = 1
@@ -1153,7 +1086,6 @@ function bindEvents() {
       blessing: inputBlessing.value,
       paletteChoice: getEffectivePaletteChoice(),
       fontChoice: selectedFontChoice,
-      orderChoice: selectedOrderChoice,
     });
     enterEnvelopeState(card, { syncUrl: true });
   });
@@ -1231,7 +1163,7 @@ function bindEvents() {
     }
   });
 
-  // Re-render deterministic tree & vertical calligraphy cleanly on viewport resize
+  // Re-render deterministic tree & horizontal greeting header cleanly on viewport resize
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
     if (body.dataset.state === 'tree' && currentModel) {
@@ -1248,11 +1180,9 @@ function bindEvents() {
 function init() {
   buildPaletteButtons();
   buildFontButtons();
-  buildOrderButtons();
   syncCustomPickerUi({ applyTheme: false });
   selectPaletteChoice(DEFAULT_PALETTE_ID);
   selectFontChoice(DEFAULT_FONT_ID, { loadFont: false });
-  selectOrderChoice(DEFAULT_COLUMN_ORDER);
   bindEvents();
   sky.start();
 

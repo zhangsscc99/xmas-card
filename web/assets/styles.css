@@ -769,59 +769,6 @@ textarea:focus-visible {
   text-shadow: 0 0 14px var(--accent-soft);
 }
 
-/* Vertical column order 2-button picker */
-.order-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.order-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-height: 46px;
-  padding: 6px 8px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 248, 252, 0.86);
-  transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
-}
-
-.order-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.order-btn:active {
-  transform: scale(0.96);
-}
-
-.order-btn.is-active {
-  border-color: var(--accent);
-  background: rgba(255, 255, 255, 0.11);
-  color: #ffffff;
-  box-shadow: 0 0 16px var(--accent-soft);
-}
-
-.order-btn-name {
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.2;
-}
-
-.order-btn-sub {
-  font-size: 10px;
-  color: var(--text-subtle);
-  line-height: 1.15;
-}
-
-.order-btn.is-active .order-btn-sub {
-  color: var(--accent);
-}
-
 /* Primary CTA */
 .primary-cta {
   position: relative;
@@ -1411,75 +1358,63 @@ textarea:focus-visible {
   pointer-events: auto;
 }
 
-/* Left-side vertical handwritten calligraphy layer */
-.tree-vertical-text {
+/* Centered horizontal handwritten greeting header layer (strictly above tree silhouette) */
+.tree-header-text {
   position: fixed;
   z-index: 4;
   pointer-events: none;
   user-select: none;
 }
 
-.v-star-mark {
-  position: absolute;
-  transform: translateX(-50%);
-  color: var(--accent);
-  opacity: 0.88;
-  line-height: 1;
-  text-shadow: 0 0 12px var(--accent-glow);
-}
-
-.v-blessing-group {
+.h-blessing-group {
   position: absolute;
 }
 
-.v-col {
+.h-line {
   position: absolute;
   margin: 0;
   padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--font-card);
   font-weight: 400;
-  line-height: 1;
+  line-height: 1.18;
+  text-align: center;
+  white-space: nowrap;
 }
 
-.v-col-recipient {
+.h-line-recipient {
+  gap: 0.28em;
   color: var(--card-text-main);
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.94), 0 0 18px var(--accent-glow);
 }
 
-.v-col-blessing {
+.h-star {
+  display: inline-block;
+  color: var(--accent);
+  opacity: 0.86;
+  line-height: 1;
+  margin: 0 0.2em;
+  text-shadow: 0 0 10px var(--accent-glow);
+}
+
+.h-prefix {
+  color: var(--card-prefix);
+  line-height: 1;
+}
+
+.h-name {
+  line-height: 1;
+}
+
+.h-line-blessing {
   color: var(--card-text-blessing);
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.94), 0 0 12px var(--accent-soft);
 }
 
-.v-token {
-  position: absolute;
-  left: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.v-token-prefix {
-  color: var(--card-prefix);
-}
-
-.v-token-quote {
-  opacity: 0.86;
-}
-
-.v-rotated-inner {
-  display: inline-block;
-  transform: rotate(90deg);
-  transform-origin: center center;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.v-corner-inner {
-  display: inline-block;
-  line-height: 1;
+.h-line-en {
+  letter-spacing: 0.015em;
 }
 
 .tree-footer {
@@ -1790,10 +1725,6 @@ body[data-state="tree"] .toast {
 
   .compose-title {
     font-size: 28px;
-  }
-
-  .tree-recipient {
-    font-size: 30px;
   }
 }
 

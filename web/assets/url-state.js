@@ -1,7 +1,8 @@
 /**
  * Stateless URL query encoder/decoder.
  * Encodes recipient name, blessing, color palette (preset or custom HEX), font,
- * vertical column order, and random seed directly in URL search params.
+ * and random seed directly in URL search params.
+ * Legacy share links containing `d=rtl|ltr` are cleanly accepted and ignored.
  * Zero backend and zero localStorage dependency for restoring shared cards.
  */
 
@@ -15,7 +16,6 @@ import {
   resolvePaletteId,
 } from './palettes.js';
 import { createPrngFromString, generateRandomSeed } from './prng.js';
-import { DEFAULT_COLUMN_ORDER, normalizeColumnOrder } from './vertical-layout.js';
 
 export const MAX_NAME_LEN = 16;
 export const MAX_BLESSING_LEN = 16;
@@ -51,7 +51,6 @@ export function buildCardPayload({
   blessing = '',
   paletteChoice = DEFAULT_PALETTE_ID,
   fontChoice = DEFAULT_FONT_ID,
-  orderChoice = DEFAULT_COLUMN_ORDER,
   seed = '',
 }) {
   const safeName = clampText(name, MAX_NAME_LEN);
@@ -64,8 +63,6 @@ export function buildCardPayload({
   const fontPrng = createPrngFromString(`resolve-font|${safeSeed}|${safeName}|${paletteChoice}|${fontChoice}`);
   const font = resolveFontId(fontChoice, fontPrng);
 
-  const order = normalizeColumnOrder(orderChoice);
-
   const safeBlessingRaw = clampText(blessing, MAX_BLESSING_LEN);
   const safeBlessing = safeBlessingRaw || pickDefaultBlessing(helperPrng);
 
@@ -74,13 +71,12 @@ export function buildCardPayload({
     blessing: safeBlessing,
     palette,
     font,
-    order,
     seed: safeSeed,
   };
 }
 
 /**
- * Encode card payload to a relative query string: ?n=...&m=...&c=...&f=...&d=...&s=...
+ * Encode card payload to a relative query string: ?n=...&m=...&c=...&f=...&s=...
  * Supports both preset palette IDs (rose/emerald/...) and custom color IDs (custom-rrggbb).
  */
 export function encodeCardToSearch(card) {
@@ -89,7 +85,6 @@ export function encodeCardToSearch(card) {
   params.set('m', clampText(card.blessing, MAX_BLESSING_LEN));
   params.set('c', canonicalPaletteParam(card.palette));
   params.set('f', FONT_MAP[card.font] ? card.font : DEFAULT_FONT_ID);
-  params.set('d', normalizeColumnOrder(card.order));
   params.set('s', sanitizeSeed(card.seed) || 'xmas2026');
   return `?${params.toString()}`;
 }
@@ -128,15 +123,14 @@ export function parseCardFromSearch(search = window.location.search) {
   }
 
   const rawFont = (params.get('f') || DEFAULT_FONT_ID).trim().toLowerCase();
-  const rawOrder = (params.get('d') || DEFAULT_COLUMN_ORDER).trim().toLowerCase();
   const rawBlessing = params.get('m') || '';
+  // Note: legacy `d=` query param (if present in old shared URLs) is intentionally ignored.
 
   return buildCardPayload({
     name,
     blessing: rawBlessing,
     paletteChoice: rawPalette,
     fontChoice: rawFont,
-    orderChoice: rawOrder,
     seed,
   });
 }
