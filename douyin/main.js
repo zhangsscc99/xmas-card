@@ -127,6 +127,7 @@ const store = {
 let lastVibrateAt = 0;
 
 const app = {
+  fontVersion: 0,
   title: TITLE,
   W,
   H,
@@ -207,6 +208,7 @@ function markReady() {
     prefetchDetailIfFeed();
     loadAllBundledFonts(function () {
       font = getUiFontStack();
+      app.fontVersion++;
       scheduleFrame();
     }).catch(function (err) {
       console.warn('[font] 随包字体加载失败', err);

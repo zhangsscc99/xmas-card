@@ -55,28 +55,6 @@ export function drawStar4(ctx, cx, cy, size, color, alpha) {
   ctx.restore();
 }
 
-export function drawHeartPath(ctx, cx, cy, size) {
-  const s = size;
-  ctx.beginPath();
-  ctx.moveTo(cx, cy + s * 0.72);
-  ctx.bezierCurveTo(cx - s * 1.15, cy + s * 0.05, cx - s * 1.1, cy - s * 0.85, cx, cy - s * 0.26);
-  ctx.bezierCurveTo(cx + s * 1.1, cy - s * 0.85, cx + s * 1.15, cy + s * 0.05, cx, cy + s * 0.72);
-  ctx.closePath();
-}
-
-export function drawStar5Path(ctx, cx, cy, outerR, innerR) {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? outerR : innerR;
-    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
-    const x = cx + Math.cos(angle) * r;
-    const y = cy + Math.sin(angle) * r;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.closePath();
-}
-
 export function drawPillButton(ctx, font, rect, label, opts) {
   const options = opts || {};
   const radius = options.radius !== undefined ? options.radius : Math.min(26, rect.h / 2);
@@ -110,34 +88,4 @@ export function drawPillButton(ctx, font, rect, label, opts) {
   ctx.textBaseline = 'middle';
   ctx.fillText(label, x + w / 2, y + h / 2, w - 24);
   ctx.restore();
-}
-
-export function drawMultilineText(ctx, font, lines, cx, cy, lineHeight, fontSize, color, maxWidth) {
-  ctx.save();
-  ctx.fillStyle = color || '#ffffff';
-  ctx.font = fontSize + 'px ' + font;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const totalH = (lines.length - 1) * lineHeight;
-  const startY = cy - totalH / 2;
-  for (let i = 0; i < lines.length; i++) {
-    ctx.fillText(lines[i], cx, startY + i * lineHeight, maxWidth);
-  }
-  ctx.restore();
-}
-
-export function splitGreetingLines(text, maxCharsPerLine) {
-  const limit = maxCharsPerLine || 13;
-  if (text.length <= limit) return [text];
-  // 优先按中文逗号断行
-  const commaIdx = text.indexOf('，');
-  if (commaIdx > 0 && commaIdx < text.length - 1) {
-    const first = text.slice(0, commaIdx + 1);
-    const second = text.slice(commaIdx + 1);
-    if (first.length <= limit + 2 && second.length <= limit + 2) {
-      return [first, second];
-    }
-  }
-  const mid = Math.ceil(text.length / 2);
-  return [text.slice(0, mid), text.slice(mid)];
 }

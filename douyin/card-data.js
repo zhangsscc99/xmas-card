@@ -1,26 +1,38 @@
 // 随机圣诞树贺卡：预设清单、42 句分组祝福语库（中 32 + 英 10，全部 <=16 字）、
-// 自定义主色状态、手写字体、确定性随机种子、树几何生成与双场景共享状态。
+// 自定义主色状态、手写字体、确定性随机种子、双场景共享状态。
 // Feed 与详情页共同导入本模块，切换场景时自动保留当前已选预设与进度。
 
 import {
-  PALETTES,
-  DEFAULT_CUSTOM_HEX,
-  clampNum,
-  wrapHue,
-  hslToRgb,
-  rgbToHsl,
-  rgbToHex,
-  hexToRgb,
-  normalizeCustomHex,
-  makeCustomPaletteId,
-  parseCustomPaletteId,
-  deriveCustomPalette,
-  getPaletteById,
-} from './palettes.js';
-import { HANDWRITE_FONTS, DEFAULT_FONT_ID } from './fonts.js';
-import { MAX_BLESSING_CHARS } from './card-layout.js';
+  PALETTES as presets, BLESSING_ENTRIES, DEFAULT_CUSTOM_HEX,
+  clampNum, wrapHue, hslToRgb, rgbToHsl, rgbToHex, hexToRgb,
+  normalizeCustomHex, parseCustomPaletteId, deriveCustomPalette,
+} from './shared/palettes.js';
+import { hashStringTo4x32 } from './shared/prng.js';
+import { buildTreeModel } from './shared/tree-renderer.js';
+import { HANDWRITE_FONTS } from './fonts.js';
 
-export { PALETTES, HANDWRITE_FONTS, MAX_BLESSING_CHARS };
+export { HANDWRITE_FONTS };
+export const MAX_BLESSING_CHARS = 16;
+
+// 保留六个可点色位，第六位用网页的定制色入口。旧云档仍按原来的颜色归类。
+const legacyColors = {
+  neon_pink: 'rose', aurora_cyan: 'custom-4ceaea', starlight_gold: 'champagne',
+  frost_blue: 'glacier', crimson_velvet: 'custom-ff5c80', emerald_glow: 'emerald',
+};
+
+function uiPalette(palette, label, tag) {
+  return {
+    ...palette, primary: palette.uiAccent, secondary: palette.ribbonMid,
+    auraRgb: hexToRgb(palette.aura), label: label || '定制 ' + palette.customHex.toUpperCase(), tag,
+  };
+}
+
+const labels = [
+  ['霓虹粉雪', '梦幻粉光'], ['森屿霓绿', '翡翠冷杉'], ['冰晶银蓝', '凛冬霜星'],
+  ['星耀暖金', '温暖星河'], ['梦幻星夜', '星光同行'], ['极光青蓝', '清透极光'],
+];
+export const PALETTES = [...presets, deriveCustomPalette('#4ceaea')]
+  .map((p, i) => uiPalette(p, ...labels[i]));
 
 export const NAMES = [
   { id: 'xiaoman', label: '小满', sub: '岁岁安澜' },
@@ -42,70 +54,15 @@ export const BLESSING_GROUPS = [
 
 export const GREETING_PAGE_SIZE = 4;
 
-// 与网页版 web/assets/palettes.js 完全同步的 42 句中英混合祝福池（中 32 + 英 10，全部 <= 16 字）
-export const GREETINGS = [
-  // Group 1 (3 ZH + 1 EN)
-  { id: 'zh_warm_1', full: '圣诞快乐，岁岁常安', lang: 'zh', style: 'warm', group: 'warm' },
-  { id: 'zh_concise_1', full: '平安喜乐，不止今夜', lang: 'zh', style: 'concise', group: 'concise' },
-  { id: 'zh_poetic_1', full: '漫天雪花，先落进你眼里', lang: 'zh', style: 'poetic', group: 'poetic' },
-  { id: 'en_1', full: 'Merry Christmas!', lang: 'en', style: 'classic', group: 'en' },
-
-  // Group 2 (3 ZH + 1 EN)
-  { id: 'zh_playful_1', full: '叮咚！你的冬日好运已到', lang: 'zh', style: 'playful', group: 'playful' },
-  { id: 'zh_warm_2', full: '冬夜很长，还好有你在', lang: 'zh', style: 'warm', group: 'warm' },
-  { id: 'zh_concise_2', full: '星光常伴，万事胜意', lang: 'zh', style: 'concise', group: 'concise' },
-  { id: 'en_2', full: 'Love & Starlight', lang: 'en', style: 'warm', group: 'en' },
-
-  // Group 3 (3 ZH + 1 EN)
-  { id: 'zh_poetic_2', full: '把一年的微光，折进这封信', lang: 'zh', style: 'poetic', group: 'poetic' },
-  { id: 'zh_playful_2', full: '圣诞快乐！明年一起暴富', lang: 'zh', style: 'playful', group: 'playful' },
-  { id: 'zh_warm_3', full: '这棵树亮着，我也一直在', lang: 'zh', style: 'warm', group: 'warm' },
-  { id: 'en_3', full: 'Warm & Bright', lang: 'en', style: 'concise', group: 'en' },
-
-  // Group 4 (3 ZH + 1 EN)
-  { id: 'zh_concise_3', full: '圣诞快乐，新岁顺意', lang: 'zh', style: 'concise', group: 'concise' },
-  { id: 'zh_poetic_3', full: '冬夜温暖，所念如愿', lang: 'zh', style: 'poetic', group: 'poetic' },
-  { id: 'zh_playful_3', full: '不许不开心，今晚我说了算', lang: 'zh', style: 'playful', group: 'playful' },
-  { id: 'en_4', full: 'Peace & Wonder', lang: 'en', style: 'poetic', group: 'en' },
-
-  // Group 5 (3 ZH + 1 EN)
-  { id: 'zh_warm_4', full: '把今年最暖的星光留给你', lang: 'zh', style: 'warm', group: 'warm' },
-  { id: 'zh_concise_4', full: '冬日晴朗，万事顺心', lang: 'zh', style: 'concise', group: 'concise' },
-  { id: 'zh_poetic_4', full: '山海远行，你自清风朗晴', lang: 'zh', style: 'poetic', group: 'poetic' },
-  { id: 'en_5', full: 'Stay Cozy & Kind', lang: 'en', style: 'warm', group: 'en' },
-
-  // Group 6 (3 ZH + 1 EN)
-  { id: 'zh_playful_4', full: '树都给你点亮了，快许个大愿', lang: 'zh', style: 'playful', group: 'playful' },
-  { id: 'zh_warm_5', full: '天冷记得加衣，早点回家', lang: 'zh', style: 'warm', group: 'warm' },
-  { id: 'zh_concise_5', full: '新岁安康，来年更好', lang: 'zh', style: 'concise', group: 'concise' },
-  { id: 'en_6', full: 'Joy to Your Year', lang: 'en', style: 'concise', group: 'en' },
-
-  // Group 7 (3 ZH + 1 EN)
-  { id: 'zh_poetic_5', full: '夜色温柔，正好照见心上光', lang: 'zh', style: 'poetic', group: 'poetic' },
-  { id: 'zh_playful_5', full: '吃好笑好，明天更比今天甜', lang: 'zh', style: 'playful', group: 'playful' },
-  { id: 'zh_warm_6', full: '往后每个冬天，都一起过吧', lang: 'zh', style: 'warm', group: 'warm' },
-  { id: 'en_7', full: 'Shine On Tonight', lang: 'en', style: 'poetic', group: 'en' },
-
-  // Group 8 (3 ZH + 1 EN)
-  { id: 'zh_concise_6', full: '雪落成诗，喜乐常在', lang: 'zh', style: 'concise', group: 'concise' },
-  { id: 'zh_poetic_6', full: '风雪再冷，心里也有花开', lang: 'zh', style: 'poetic', group: 'poetic' },
-  { id: 'zh_playful_6', full: '今晚暴富和暴美，你全都要', lang: 'zh', style: 'playful', group: 'playful' },
-  { id: 'en_8', full: 'Magic in the Air', lang: 'en', style: 'playful', group: 'en' },
-
-  // Group 9 (4 ZH + 1 EN)
-  { id: 'zh_warm_7', full: '今夜的雪和星光，都偏爱你', lang: 'zh', style: 'warm', group: 'warm' },
-  { id: 'zh_concise_7', full: '冬夜安暖，一切都好', lang: 'zh', style: 'concise', group: 'concise' },
-  { id: 'zh_poetic_7', full: '慢一点没关系，星光会等你', lang: 'zh', style: 'poetic', group: 'poetic' },
-  { id: 'zh_playful_7', full: '收下这棵树，来年好运翻天', lang: 'zh', style: 'playful', group: 'playful' },
-  { id: 'en_9', full: 'Cheers to You!', lang: 'en', style: 'playful', group: 'en' },
-
-  // Group 10 (4 ZH + 1 EN)
-  { id: 'zh_warm_8', full: '不急着长大，平安开心就好', lang: 'zh', style: 'warm', group: 'warm' },
-  { id: 'zh_concise_8', full: '星河长明，好运常来', lang: 'zh', style: 'concise', group: 'concise' },
-  { id: 'zh_poetic_8', full: '星河璀璨，人间值此一晚', lang: 'zh', style: 'poetic', group: 'poetic' },
-  { id: 'zh_playful_8', full: '别总忙个不停，今晚先开心', lang: 'zh', style: 'playful', group: 'playful' },
-  { id: 'en_10', full: 'Sweet Winter Eve', lang: 'en', style: 'poetic', group: 'en' },
-];
+// 分组编号沿用历史云档 ID。文案、语种、风格只从共享词库读取。
+const counts = new Map();
+export const GREETINGS = BLESSING_ENTRIES.map(({ text, lang, style }) => {
+  const group = lang === 'en' ? lang : style;
+  const index = (counts.get(group) || 0) + 1;
+  counts.set(group, index);
+  const id = lang === 'en' ? 'en_' + index : 'zh_' + group + '_' + index;
+  return { id, full: text, lang, style, group };
+});
 
 // 兼容旧版 6 句云档 ID 映射，平滑迁移不报错
 const LEGACY_GREETING_ID_MAP = {
@@ -139,30 +96,13 @@ export function getGreetingGroupMeta(groupId) {
   return BLESSING_GROUPS[0];
 }
 
-// FNV-1a 32-bit 确定性哈希：名字、配色（含定制 HEX）、祝福任一改变都会改变种子
+// 沿用按点选组合确定编号的交互。树模型由共享模块按完整贺卡参数生成。
 export function deriveSeed(nameId, paletteId, greetingId) {
-  const input = String(nameId) + '|' + String(paletteId) + '|' + String(greetingId) + '|xmas-v2';
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
+  return hashStringTo4x32([nameId, paletteId, greetingId].join('|'))[0];
 }
 
 export function formatSeedCode(seed) {
   return '#' + (seed & 0xffff).toString(16).toUpperCase().padStart(4, '0');
-}
-
-// Mulberry32 确定性 PRNG
-export function createRng(seed) {
-  let a = seed >>> 0;
-  return function next() {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 export function findById(list, id) {
@@ -175,176 +115,10 @@ export function findGreetingIndexById(rawId) {
   return findById(GREETINGS, mapped);
 }
 
-function coneRadiusAt(v, tierCount, lobeAmp) {
-  const base = 0.025 + 0.975 * Math.pow(v, 0.88);
-  const tierWave = Math.sin(v * tierCount * Math.PI * 2 - Math.PI * 0.45);
-  const scallop = 1 + lobeAmp * (0.55 + 0.45 * tierWave) * (0.28 + 0.72 * v);
-  const skirt = v > 0.86 ? 1 + (v - 0.86) * 0.42 : 1;
-  return base * scallop * skirt;
-}
-
-// 根据名字/配色（支持 6 套预设或定制 custom-xxxxxx）/祝福语确定性构建完整程序化圣诞树几何数据
-export function buildTreeSpec(nameId, paletteId, greetingId) {
-  const name = NAMES[findById(NAMES, nameId)];
-  const palette = getPaletteById(paletteId);
-  const greeting = GREETINGS[findGreetingIndexById(greetingId)];
-  const seed = deriveSeed(name.id, palette.id, greeting.id);
-  const rng = createRng(seed);
-
-  const tierCount = 7 + Math.floor(rng() * 3); // 7..9 层松枝轮廓
-  const lobeAmp = 0.08 + rng() * 0.05;
-  const sway = (rng() - 0.5) * 0.04;
-  const spiralTurns = 4.6 + rng() * 1.4; // 4.6..6.0 圈螺旋灯带
-  const spiralDir = rng() < 0.5 ? 1 : -1;
-  const spiralPhase = rng() * Math.PI * 2;
-  const topperKind = rng() < 0.72 ? palette.topper : (palette.topper === 'heart' ? 'star' : 'heart');
-
-  // 1. 背景闪烁星空（80 颗）
-  const skyStars = [];
-  for (let i = 0; i < 80; i++) {
-    skyStars.push({
-      x: rng(),
-      y: rng(),
-      size: 1.0 + rng() * 2.2,
-      phase: rng() * Math.PI * 2,
-      speed: 1.2 + rng() * 2.4,
-      bright: rng() > 0.72,
-    });
-  }
-
-  // 2. 树体四层层次松针星屑（680 颗）
-  const foliage = [];
-  const foliageCount = 680;
-  for (let i = 0; i < foliageCount; i++) {
-    let u;
-    if (i < foliageCount * 0.45) {
-      const tierIdx = Math.floor(Math.pow(rng(), 0.65) * tierCount);
-      const center = (tierIdx + 0.64) / tierCount;
-      u = Math.max(0.015, Math.min(0.99, center + (rng() - 0.5) * 0.08));
-    } else {
-      u = Math.pow(rng(), 0.60);
-    }
-    const maxR = coneRadiusAt(u, tierCount, lobeAmp);
-    const angle = rng() * Math.PI * 2;
-    const radialSpread = rng() < 0.62 ? Math.pow(rng(), 0.32) : Math.pow(rng(), 0.72);
-    const r = maxR * radialSpread;
-    const depth = Math.sin(angle);
-    const xNorm = Math.cos(angle) * r + sway * u * u;
-    const yNorm = u + depth * r * 0.065 + radialSpread * radialSpread * 0.02 * u;
-
-    const toneRoll = rng();
-    const layer =
-      radialSpread < 0.38
-        ? 'core'
-        : toneRoll < 0.28
-          ? 'deep'
-          : toneRoll < 0.72
-            ? 'mid'
-            : toneRoll < 0.90
-              ? 'tip'
-              : 'white';
-
-    foliage.push({
-      u,
-      xNorm,
-      yNorm,
-      depth,
-      size: (1.6 + rng() * 3.2 * (0.65 + 0.4 * u)) * (radialSpread > 0.78 ? 1.15 : 0.9),
-      phase: rng() * Math.PI * 2,
-      speed: 1.6 + rng() * 3.0,
-      layer,
-    });
-  }
-
-  // 3. 外圈星尘光晕粒子（90 颗，收敛于 ±1.20*maxW 内）
-  const haloDots = [];
-  for (let i = 0; i < 90; i++) {
-    const u = rng();
-    const baseR = coneRadiusAt(Math.max(0.04, u), tierCount, lobeAmp);
-    const side = rng() < 0.5 ? -1 : 1;
-    const xNorm = Math.max(-1.18, Math.min(1.18, side * baseR * (0.95 + rng() * 0.25)));
-    haloDots.push({
-      xNorm,
-      yNorm: u,
-      size: 1.1 + rng() * 2.1,
-      phase: rng() * Math.PI * 2,
-      speed: 1.4 + rng() * 2.2,
-    });
-  }
-
-  // 4. 连续 3D 螺旋霓虹灯带（180 个采样点）
-  const ribbonPoints = [];
-  const ribbonCount = 180;
-  for (let i = 0; i <= ribbonCount; i++) {
-    const u = 0.015 + (i / ribbonCount) * 0.955;
-    const theta = spiralPhase + spiralDir * (i / ribbonCount) * spiralTurns * Math.PI * 2;
-    const radius = coneRadiusAt(u, tierCount, lobeAmp) * 1.02;
-    const depth = Math.sin(theta);
-    const xNorm = Math.cos(theta) * radius + sway * u * u;
-    const yNorm = u + depth * radius * 0.09;
-    ribbonPoints.push({
-      u,
-      xNorm,
-      yNorm,
-      depth,
-      bead: i % 4 === 0,
-      phase: theta,
-    });
-  }
-
-  // 5. 树身闪烁四角星芒（18 颗）
-  const stars = [];
-  for (let i = 0; i < 18; i++) {
-    const u = 0.10 + rng() * 0.84;
-    const maxR = coneRadiusAt(u, tierCount, lobeAmp);
-    const side = (rng() - 0.5) * 2;
-    stars.push({
-      xNorm: side * maxR * (0.28 + rng() * 0.68) + sway * u * u,
-      yNorm: u,
-      size: 6 + rng() * 9.5,
-      phase: rng() * Math.PI * 2,
-      speed: 1.6 + rng() * 2.5,
-    });
-  }
-
-  // 6. 彩光挂球装饰（16 颗）
-  const ornaments = [];
-  for (let i = 0; i < 16; i++) {
-    const u = 0.16 + (i / 16) * 0.76;
-    const maxR = coneRadiusAt(u, tierCount, lobeAmp);
-    const side = (i % 2 === 0 ? 1 : -1) * (0.30 + rng() * 0.56);
-    ornaments.push({
-      xNorm: side * maxR + sway * u * u,
-      yNorm: u + (rng() - 0.5) * 0.025,
-      size: 4.8 + rng() * 4.0,
-      phase: rng() * Math.PI * 2,
-      highlight: i % 3 === 0,
-    });
-  }
-
-  return {
-    seed,
-    code: formatSeedCode(seed),
-    name,
-    palette,
-    greeting,
-    tierCount,
-    lobeAmp,
-    sway,
-    spiralTurns,
-    spiralDir,
-    topperKind,
-    skyStars,
-    foliage,
-    haloDots,
-    ribbonPoints,
-    stars,
-    ornaments,
-  };
-}
-
 // ---------------- 双场景共享状态 ----------------
-export const OPEN_DURATION = 0.85;
+// web/assets/app.js openEnvelopeToTree 的两个阶段，单位为秒。
+export const UNWRAP_DURATION = 0.54;
+export const OPEN_DURATION = UNWRAP_DURATION + 0.68;
 
 const defaultHsl = (function () {
   const rgb = hexToRgb(DEFAULT_CUSTOM_HEX) || [255, 107, 157];
@@ -392,7 +166,7 @@ export function getCustomHex() {
 export function getEffectivePalette() {
   if (cardState.useCustomColor) {
     const derived = deriveCustomPalette(getCustomHex());
-    if (derived) return derived;
+    if (derived) return uiPalette(derived);
   }
   return PALETTES[cardState.paletteIndex % PALETTES.length];
 }
@@ -414,10 +188,13 @@ export function getSelection() {
 }
 
 export function getCurrentTreeSpec() {
-  const sel = getSelection();
-  const key = sel.name.id + '|' + sel.palette.id + '|' + sel.greeting.id;
-  if (cachedSpecKey !== key || !cachedSpec) {
-    cachedSpec = buildTreeSpec(sel.name.id, sel.palette.id, sel.greeting.id);
+  const { name, palette, greeting, font, seed } = getSelection();
+  const key = [name.id, palette.id, greeting.id, font.id, seed].join('|');
+  if (cachedSpecKey !== key) {
+    cachedSpec = buildTreeModel({
+      name: name.label, blessing: greeting.full, palette: palette.id,
+      font: font.id, seed: String(seed),
+    });
     cachedSpecKey = key;
   }
   return cachedSpec;
@@ -605,12 +382,13 @@ export function restoreProgressSnapshot(record) {
   if (cardState.phase === 'select' && cardState.generatedCount === record.generatedCount) {
     if (typeof record.nameId === 'string') cardState.nameIndex = findById(NAMES, record.nameId);
     if (typeof record.paletteId === 'string') {
-      const customHex = parseCustomPaletteId(record.paletteId);
-      if (customHex) {
+      const id = legacyColors[record.paletteId] || record.paletteId;
+      const customHex = parseCustomPaletteId(id);
+      if (customHex && !PALETTES.some(p => p.id === id)) {
         setCustomColorHex(customHex);
       } else {
         cardState.useCustomColor = false;
-        cardState.paletteIndex = findById(PALETTES, record.paletteId);
+        cardState.paletteIndex = findById(PALETTES, id);
       }
     }
     if (typeof record.greetingId === 'string') {

@@ -13,6 +13,8 @@ import {
   GREETINGS,
   BLESSING_GROUPS,
   GREETING_PAGE_SIZE,
+  UNWRAP_DURATION,
+  OPEN_DURATION,
   HANDWRITE_FONTS,
   cardState,
   getGreetingsByGroup,
@@ -38,25 +40,21 @@ import {
   resetToSelect,
   regenerateCard,
 } from '../card-data.js';
-import { hslToRgb, rgbToHex, hexToRgb, contrastRatio } from '../palettes.js';
+import { hslToRgb, rgbToHex, hexToRgb, contrastRatio } from '../shared/palettes.js';
 import { getHandwriteFontStack, getHandwriteLatinStack } from '../fonts.js';
-import {
-  computeTreeSceneLayout,
-  drawHorizontalTextOnCanvas,
-} from '../card-layout.js';
+import { showSky, showCard, burst } from '../stage.js';
+import { showEnvelope } from '../envelope-frames.js';
 import {
   roundRect,
   inside,
   drawPillButton,
   drawStar4,
 } from '../ui-kit.js';
-import { drawNightSky, drawEnvelope, drawChristmasTree } from '../tree-renderer.js';
 
 const DEFAULT_CONFIG = {
   detailTitle: '定制你的圣诞树贺卡',
   envelopeTitle: '圣诞树已藏进信封',
   envelopePrompt: '点一下信封，解开丝带拆出圣诞树',
-  maxSparkles: 40,
 };
 
 let sceneConfig = { ...DEFAULT_CONFIG };
@@ -456,31 +454,14 @@ export function computeDetailLayout(box, phase, activeTab, opts) {
     };
   }
 
-  // phase === 'tree'：顶部横排手写信笺头 + 原比例居中发光大树（零压树像素）+ 底部 3 颗操作按钮
-  const sel = getSelection();
-  const treeScene = computeTreeSceneLayout({
-    W: options.W || 720,
-    H: options.H || 1560,
-    box,
-    name: options.name !== undefined ? options.name : sel.name.label,
-    blessing: options.blessing !== undefined ? options.blessing : sel.greeting.full,
-    fontId: options.fontId !== undefined ? options.fontId : sel.font.id,
-  });
-
-  return {
-    phase,
-    box,
-    cx,
-    bw,
-    bh,
-    metaY: treeScene.metaY,
-    treeScene,
-    treeBounds: treeScene.treeTouchRect,
-    editBtn: treeScene.editBtn,
-    closeEnvBtn: treeScene.closeEnvBtn,
-    regenBtn: treeScene.regenBtn,
-    hitRects: treeScene.hitRects,
-  };
+  // 这里只排宿主按钮和交互热区。贺卡由共享模块按真实视口布局。
+  const w = (bw - 20) / 3;
+  const y = box.bottom - 88;
+  const [editBtn, closeEnvBtn, regenBtn] = ['btn-edit', 'btn-close-envelope', 'btn-regen']
+    .map((id, i) => ({ id, x: box.left + i * (w + 10), y, w, h: 88 }));
+  const treeBounds = { x: box.left, y: box.top, w: bw, h: y - box.top };
+  for (const rect of [editBtn, closeEnvBtn, regenBtn]) hitRects.push({ id: rect.id, rect });
+  return { phase, box, cx, bw, bh, treeBounds, editBtn, closeEnvBtn, regenBtn, hitRects };
 }
 
 export function createScene() {
@@ -489,36 +470,11 @@ export function createScene() {
   let dragId = null;
   let dragSliderChannel = null;
   let pressedId = null;
-  let sparkles = [];
-
-  function spawnSparkle(x, y, palette) {
-    const limit = sceneConfig.maxSparkles || 40;
-    if (sparkles.length >= limit) sparkles.shift();
-    sparkles.push({
-      x,
-      y,
-      vx: (Math.random() - 0.5) * 46,
-      vy: -24 - Math.random() * 52,
-      size: 5 + Math.random() * 7,
-      t: 0,
-      dur: 0.65 + Math.random() * 0.35,
-      color: Math.random() < 0.5 ? '#ffffff' : palette.secondary,
-    });
-  }
+  let lastBurst = 0;
 
   function currentLayout() {
     if (!app || !app.box) return null;
-    const sel = getSelection();
-    return computeDetailLayout(app.box, cardState.phase, cardState.activeTab, {
-      customColorOpen: cardState.customColorOpen,
-      greetingGroup: cardState.greetingGroup,
-      greetingPage: cardState.greetingPage,
-      W: app.W,
-      H: app.H,
-      name: sel.name.label,
-      blessing: sel.greeting.full,
-      fontId: sel.font.id,
-    });
+    return computeDetailLayout(app.box, cardState.phase, cardState.activeTab, cardState);
   }
 
   function applySliderPoint(slider, px) {
@@ -611,14 +567,14 @@ export function createScene() {
       dragId = null;
       dragSliderChannel = null;
       pressedId = null;
-      sparkles.length = 0;
+      lastBurst = 0;
     },
 
     unmount() {
       dragId = null;
       dragSliderChannel = null;
       pressedId = null;
-      sparkles.length = 0;
+      lastBurst = 0;
       app = null;
     },
 
@@ -637,30 +593,8 @@ export function createScene() {
     update(dt) {
       time += dt;
       if (cardState.phase === 'envelope' && cardState.opening) {
-        const prevPhase = cardState.phase;
         advanceOpenAnimation(dt);
-        if (prevPhase === 'envelope' && cardState.phase === 'tree') {
-          const ly = currentLayout();
-          const sel = getSelection();
-          if (ly && ly.treeScene) {
-            const tl = ly.treeScene.treeLayout;
-            for (let i = 0; i < 16; i++) {
-              spawnSparkle(
-                tl.cx + (Math.random() - 0.5) * tl.maxW * 1.1,
-                tl.apexY + tl.treeH * (0.2 + Math.random() * 0.6),
-                sel.palette
-              );
-            }
-          }
-          app?.vibrate();
-        }
-      }
-      for (let i = sparkles.length - 1; i >= 0; i--) {
-        const sp = sparkles[i];
-        sp.t += dt;
-        sp.x += sp.vx * dt;
-        sp.y += sp.vy * dt;
-        if (sp.t >= sp.dur) sparkles.splice(i, 1);
+        if (cardState.phase === 'tree') app.vibrate();
       }
       return true;
     },
@@ -805,6 +739,7 @@ export function createScene() {
           if (inside(p, ly.envelope)) {
             pressedId = ly.envelope.id;
             if (startOpenEnvelope()) {
+              burst(app, p);
               app.vibrate();
               app.invalidate();
             }
@@ -838,7 +773,7 @@ export function createScene() {
         if (inside(p, ly.regenBtn)) {
           pressedId = ly.regenBtn.id;
           regenerateCard();
-          sparkles.length = 0;
+          lastBurst = 0;
           app.store.syncSelection();
           app.vibrate();
           app.invalidate();
@@ -846,8 +781,8 @@ export function createScene() {
         }
         if (inside(p, ly.treeBounds)) {
           dragId = e.pointerId;
-          const sel = getSelection();
-          for (let i = 0; i < 4; i++) spawnSparkle(p.x, p.y, sel.palette);
+          burst(app, p);
+          lastBurst = time;
           app.invalidate();
         }
         return;
@@ -865,7 +800,10 @@ export function createScene() {
           return;
         }
         if (cardState.phase === 'tree' && dragId === e.pointerId && inside(p, ly.treeBounds)) {
-          spawnSparkle(p.x, p.y, getSelection().palette);
+          if (time - lastBurst >= 0.25) {
+            burst(app, p);
+            lastBurst = time;
+          }
           app.invalidate();
         }
         return;
@@ -889,23 +827,8 @@ export function createScene() {
     render(ctx) {
       if (!app) return;
       const sel = getSelection();
-      const spec = getCurrentTreeSpec();
       const ly = currentLayout();
-      const focalY = ly
-        ? (cardState.phase === 'tree' ? ly.treeScene.treeLayout.apexY + ly.treeScene.treeLayout.treeH * 0.45 : app.H * 0.42)
-        : app.H * 0.44;
-
-      drawNightSky(
-        ctx,
-        app.canvas,
-        app.applyDesignTransform,
-        app.W,
-        app.H,
-        sel.palette,
-        spec.skyStars,
-        time,
-        focalY
-      );
+      showSky(ctx, app, sel.palette, time);
 
       if (!ly) return;
       const font = app.font;
@@ -1313,6 +1236,14 @@ export function createScene() {
       }
 
       if (cardState.phase === 'envelope') {
+        const elapsed = cardState.openProgress * OPEN_DURATION;
+        if (elapsed >= UNWRAP_DURATION) {
+          const buttons = computeDetailLayout(app.box, 'tree').editBtn;
+          const t = (elapsed - UNWRAP_DURATION) / (OPEN_DURATION - UNWRAP_DURATION);
+          showCard(ctx, app, getCurrentTreeSpec(), buttons, 1 - (1 - t) ** 3);
+          if (elapsed < 0.96) showEnvelope(ctx, ly.envelope, sel, elapsed);
+          return;
+        }
         ctx.save();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -1324,26 +1255,7 @@ export function createScene() {
         ctx.fillText('To: ' + sel.name.label + ' · ' + pal.label + ' · ' + sel.code, ly.cx, ly.subY, ly.bw);
         ctx.restore();
 
-        // 开封后半段逐渐显现原比例大树本体
-        if (cardState.opening && cardState.openProgress > 0.36) {
-          const reveal = (cardState.openProgress - 0.36) / 0.64;
-          const previewScene = computeTreeSceneLayout({
-            W: app.W,
-            H: app.H,
-            box: ly.box,
-            name: sel.name.label,
-            blessing: sel.greeting.full,
-            fontId: sel.font.id,
-          });
-          drawChristmasTree(ctx, font, previewScene.treeLayout, spec, time, { reveal });
-        }
-
-        drawEnvelope(ctx, font, ly.envelope, sel, time, {
-          pressed: pressedId === ly.envelope.id,
-          openProgress: cardState.openProgress,
-          caption: 'To: ' + sel.name.label,
-          subCaption: cardState.opening ? '丝带解开中…' : '点这里解开丝带拆信封',
-        });
+        showEnvelope(ctx, ly.envelope, sel, elapsed, pressedId === ly.envelope.id);
 
         ctx.save();
         ctx.textAlign = 'center';
@@ -1372,37 +1284,8 @@ export function createScene() {
         return;
       }
 
-      // phase === 'tree'：顶部横排手写信笺头 + 原比例居中大树（≥92% 画布宽，零压树）+ 底部 3 按钮
-      const ts = ly.treeScene;
+      showCard(ctx, app, getCurrentTreeSpec(), ly.editBtn);
 
-      // 1. 原比例居中发光圣诞树
-      drawChristmasTree(ctx, font, ts.treeLayout, spec, time, { reveal: 1 });
-
-      // 2. 点按/轻划树区撒出的许愿星屑
-      for (let i = 0; i < sparkles.length; i++) {
-        const sp = sparkles[i];
-        const alpha = Math.max(0, 1 - sp.t / sp.dur);
-        drawStar4(ctx, sp.x, sp.y, sp.size * (0.6 + 0.4 * alpha), sp.color, alpha);
-      }
-
-      // 3. 树顶上方纯夜空带内的横排手写信笺头（无树体压暗蒙版，零压树像素）
-      drawHorizontalTextOnCanvas(ctx, ts, sel.font.id, pal);
-
-      // 4. 顶部柔和元信息小字（严格在 box 内）
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.font = '22px ' + font;
-      ctx.fillText(
-        pal.label + ' · ' + sel.font.name + ' · ' + sel.code,
-        ly.cx,
-        ly.metaY,
-        ly.bw
-      );
-      ctx.restore();
-
-      // 5. 底部三枚安全区按钮：修改预设 / 合上信封 / 再生成一棵
       drawPillButton(ctx, font, ly.editBtn, '修改预设', {
         radius: 24,
         pressed: pressedId === ly.editBtn.id,
