@@ -4,7 +4,6 @@ import {
   CARD_FONTS,
   PALETTES,
   GREETINGS,
-  NAMES,
   BLESSING_GROUPS,
   cardState as state,
   getGroupPageCount,
@@ -21,6 +20,14 @@ const border = 'rgba(255,255,255,.13)',
   input = 'rgba(8,6,16,.65)';
 const glass = 'rgba(255,255,255,.04)',
   selected = 'rgba(255,255,255,.10)';
+const GROUP_STYLE = {
+  partner: { fill: 'rgba(255,130,185,.09)', edge: 'rgba(255,172,214,.24)' },
+  family: { fill: 'rgba(255,196,128,.09)', edge: 'rgba(255,214,162,.24)' },
+  male_friend: { fill: 'rgba(122,202,255,.09)', edge: 'rgba(158,218,255,.24)' },
+  female_friend: { fill: 'rgba(198,152,255,.09)', edge: 'rgba(218,184,255,.24)' },
+  general: { fill: 'rgba(255,255,255,.08)', edge: 'rgba(255,255,255,.26)' },
+};
+let railCanvas = null;
 
 function box(ctx, r, color, edge = border, radius = 13, glow) {
   ctx.save();
@@ -102,7 +109,7 @@ function slider(ctx, item, text) {
   orb(ctx, x + (w * v) / max, y + h / 2, getCustomHex(), null, 12);
 }
 
-export function paintForm(ctx, ly, sel, ui, font) {
+export function paintForm(ctx, ly, sel, ui, font, dpr = 1) {
   const { cx, panel, sections: s } = ly;
   const text = lettering(ctx, font);
   const pal = sel.palette,
@@ -121,7 +128,7 @@ export function paintForm(ctx, ly, sel, ui, font) {
     text(right, r.x + r.w, r.y + 12, 12, color, 'right', r.w * 0.52);
   }
   const incomplete = ui.nameOpen && !validName(name);
-  const count = incomplete ? (name ? '中点后再选一字' : '请点选名字') : name.length + '/3';
+  const count = incomplete ? (name ? '中点后再选一字' : '请点选名字') : Array.from(name).length + '/3';
   label(s.name, '祝福人名字', count, incomplete ? accent : subtle);
   text('*', s.name.x + 74, s.name.y + 12, 13, accent);
   label(s.palette, '树的光晕配色', state.randomPalette ? '生成时随机揭晓' : pal.name);
@@ -161,9 +168,62 @@ export function paintForm(ctx, ly, sel, ui, font) {
         text('点字拼名字', x + w - 39, my, 13, accent, 'right');
         arrow(ui.nameOpen);
         break;
-      case 'quick':
-        chip(NAMES[v].label, name === NAMES[v].label);
+      case 'titleRail': {
+        const rail = ly.titleRail;
+        if (!rail) break;
+        const scale = Math.max(1, dpr || 1);
+        const rw = Math.max(1, Math.round(rail.w * scale));
+        const rh = Math.max(1, Math.round(rail.h * scale));
+        if (!railCanvas) railCanvas = document.createElement('canvas');
+        if (railCanvas.width !== rw) railCanvas.width = rw;
+        if (railCanvas.height !== rh) railCanvas.height = rh;
+        const rctx = railCanvas.getContext('2d');
+        rctx.setTransform(scale, 0, 0, scale, 0, 0);
+        rctx.clearRect(0, 0, rail.w, rail.h);
+        const rtext = lettering(rctx, font);
+        for (const div of rail.dividers) {
+          const dx = div.x - rail.scroll;
+          if (dx < -2 || dx > rail.w + 2) continue;
+          rctx.fillStyle = 'rgba(255,248,252,.22)';
+          rctx.fillRect(Math.round(dx) - 0.5, div.y - rail.y, 1, div.h);
+        }
+        for (const chip of rail.chips) {
+          const cxChip = chip.x - rail.scroll;
+          if (cxChip + chip.w < -1 || cxChip > rail.w + 1) continue;
+          const active = name === chip.label;
+          const style = GROUP_STYLE[chip.group] || GROUP_STYLE.general;
+          box(
+            rctx,
+            { x: cxChip, y: chip.y - rail.y, w: chip.w, h: chip.h },
+            active ? selected : style.fill,
+            active ? accent : style.edge,
+            11,
+            active && pal.uiAccentSoft,
+          );
+          rtext(
+            chip.label,
+            cxChip + chip.w / 2,
+            chip.y - rail.y + chip.h / 2,
+            11.5,
+            active ? accent : main,
+            'center',
+            chip.w - 4,
+          );
+        }
+        if (rail.maxScroll > 0) {
+          const trackY = rail.h - 3;
+          rctx.fillStyle = 'rgba(255,255,255,.08)';
+          roundRect(rctx, 0, trackY, rail.w, 2, 1);
+          rctx.fill();
+          const thumbW = Math.max(28, (rail.w * rail.w) / rail.contentW);
+          const thumbX = ((rail.w - thumbW) * rail.scroll) / rail.maxScroll;
+          rctx.fillStyle = 'rgba(255,248,252,.32)';
+          roundRect(rctx, thumbX, trackY, thumbW, 2, 1);
+          rctx.fill();
+        }
+        ctx.drawImage(railCanvas, 0, 0, rw, rh, rail.x, rail.y, rail.w, rail.h);
         break;
+      }
       case 'letter':
         chip(v, false, (!ui.replace && name.length === 3) || (v === '·' && name.length !== 1) ? subtle : main);
         break;
