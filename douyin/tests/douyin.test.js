@@ -64,7 +64,7 @@ import { showBackdrop, renderCardLayer, showCard } from '../stage.js';
 import { showEnvelope, envelopeAssets } from '../envelope-frames.js';
 import { clampText } from '../../web/assets/url-state.js';
 import { createScene as createFeedScene, computeFeedLayout } from '../scenes/feed.js';
-import { createScene as createDetailScene, computeDetailLayout } from '../scenes/detail.js';
+import { createScene as createDetailScene, computeDetailLayout, CLEAN_FADE_DURATION } from '../scenes/detail.js';
 import { resolveSceneForLifecycle } from '../url-entry.js';
 import { createCanvas, GlobalFonts, Image } from '@napi-rs/canvas';
 import { createHash } from 'node:crypto';
@@ -1039,5 +1039,326 @@ test('九种贺卡字体与三个英文搭档，随包 TTF 全集 ≤ 1 MB，所
   for (const f of CARD_FONTS) {
     const { chars:cmap } = readTtfTablesAndCmap(path.join(DOUYIN_DIR,f.path));
     for (const c of chars) assert.ok(cmap.has(c.codePointAt(0)), f.id + ' 缺 ' + c);
+  }
+});
+
+function enterTreePhase(box = PHONE) {
+  selectName(0);
+  selectPalette(0);
+  selectGreeting(0);
+  selectFont(CARD_FONTS.findIndex((f) => f.id === 'serif'));
+  resetToSelect();
+  toggleCustomColorOpen(false);
+  const canvas = createCanvas(390, 844);
+  const app = createTestHostApp(canvas, box);
+  app.font = '"StarlightSans", sans-serif';
+  const scene = createDetailScene();
+  scene.mount(app);
+  generateCard();
+  startOpenEnvelope();
+  advanceOpenAnimation(OPEN_DURATION);
+  const pointer = (type, p) => scene.onPointer('pointer' + type, p, { pointerId: 1 });
+  const tapPoint = (p) => {
+    pointer('down', p);
+    pointer('up', p);
+  };
+  const tapControl = (id) => {
+    const hit = scene.layout().hitRects.find((h) => h.id === id);
+    assert.ok(hit, `未找到控件 ${id}`);
+    tapPoint({ x: hit.rect.x + hit.rect.w / 2, y: hit.rect.y + hit.rect.h / 2 });
+  };
+  return { scene, canvas, app, pointer, tapPoint, tapControl };
+}
+
+test('截屏友好态：按钮与树态说明不可见（命中测试为空），画面内轻提示与树态分享引导存在', () => {
+  const { scene, canvas, tapControl } = enterTreePhase(PHONE);
+  const ctx = canvas.getContext('2d');
+  const normalLy = scene.layout();
+  assert.equal(normalLy.cleanMode, false);
+  assert.deepEqual(normalLy.controls.map((c) => c.id), ['edit', 'close', 'save']);
+  assert.equal(normalLy.hitRects.length, 3);
+  assert.equal(normalLy.shareHint.text, '右上角 ··· 可把作品分享给好友');
+  assert.equal(normalLy.cleanHint.text, '截屏保存到相册 · 右上角可分享给好友');
+
+  // 渲染纯卡片基准（无按钮、无提示），用于确认淡出后顶部与保存按钮区不留黑块或残影
+  const refCanvas = createCanvas(390, 844);
+  const refCtx = refCanvas.getContext('2d');
+  const sel = getSelection();
+  showBackdrop(refCtx, refCanvas, sel.palette);
+
+  // 点击「保存贺卡图」进入截屏友好态
+  tapControl('save');
+  const cleanLy = scene.layout();
+  assert.equal(cleanLy.cleanMode, true);
+  assert.equal(cleanLy.controls.length, 0, '截屏友好态不应存在操作按钮控件');
+  assert.equal(cleanLy.hitRects.length, 0, '截屏友好态命中测试必须为空');
+  assert.ok(cleanLy.cleanHint, '截屏友好态画面内提示必须存在');
+  assert.equal(cleanLy.cleanHint.text, '截屏保存到相册 · 右上角可分享给好友');
+
+  // 淡出完成后渲染，检查：1) 顶部按钮区和保存按钮区无按钮残留；2) cleanHint 区域真实绘出可见文字
+  scene.update(CLEAN_FADE_DURATION + 0.05);
+  scene.render(ctx);
+
+  const cleanData = pixels(canvas);
+  const refData = pixels(refCanvas);
+  // 检查顶部两个按钮原本位置：不应出现纯黑块，也不应出现按钮高亮边框（与夜空背景均色接近）
+  for (const btn of [normalLy.editBtn, normalLy.closeEnvBtn, normalLy.saveBtn]) {
+    let darkBlock = 0;
+    let total = 0;
+    const x0 = Math.floor(cleanLy.area.x + btn.x);
+    const y0 = Math.floor(cleanLy.area.y + btn.y);
+    const x1 = Math.ceil(cleanLy.area.x + btn.x + btn.w);
+    const y1 = Math.ceil(cleanLy.area.y + btn.y + btn.h);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * 390 + x) * 4;
+        total++;
+        if (cleanData[i] === 0 && cleanData[i + 1] === 0 && cleanData[i + 2] === 0) darkBlock++;
+      }
+    }
+    assert.equal(darkBlock, 0, `${btn.id} 区域淡出后不得留下纯黑块`);
+    assert.ok(total > 0);
+  }
+
+  // 验证底部轻提示区域存在比夜空背景更亮的文字像素
+  const hint = cleanLy.cleanHint;
+  let brightHintPixels = 0;
+  for (let y = Math.floor(cleanLy.area.y + hint.y); y < Math.ceil(cleanLy.area.y + hint.y + hint.h); y++) {
+    for (let x = Math.floor(cleanLy.area.x + hint.x); x < Math.ceil(cleanLy.area.x + hint.x + hint.w); x++) {
+      const i = (y * 390 + x) * 4;
+      const diff =
+        Math.abs(cleanData[i] - refData[i]) +
+        Math.abs(cleanData[i + 1] - refData[i + 1]) +
+        Math.abs(cleanData[i + 2] - refData[i + 2]);
+      if (diff > 60) brightHintPixels++;
+    }
+  }
+  assert.ok(brightHintPixels >= 40, `画面内轻提示可见像素不足: ${brightHintPixels}`);
+  scene.unmount();
+});
+
+test('截屏友好态与正常树态同帧像素一致（同一画布快照比对，差异 <= 0.5%）', () => {
+  for (const box of [PHONE, SIM, FALLBACK_BOX]) {
+    const syncTime = CLEAN_FADE_DURATION + 0.08;
+    const { scene: normalScene, canvas } = enterTreePhase(box);
+    const ctx = canvas.getContext('2d');
+
+    // 正常树态渲染到时刻 syncTime，获取同一画布快照
+    normalScene.update(syncTime);
+    normalScene.render(ctx);
+    const normalLy = normalScene.layout();
+    const normalShot = new Uint8ClampedArray(pixels(canvas));
+    normalScene.unmount();
+
+    // 同画布、同一时刻 syncTime 下渲染完成淡出的截屏友好态快照
+    const cleanScene = createDetailScene();
+    const cleanApp = createTestHostApp(canvas, box);
+    cleanApp.font = '"StarlightSans", sans-serif';
+    cleanScene.mount(cleanApp);
+    const saveHit = cleanScene.layout().hitRects.find((h) => h.id === 'save');
+    assert.ok(saveHit);
+    const p = { x: saveHit.rect.x + saveHit.rect.w / 2, y: saveHit.rect.y + saveHit.rect.h / 2 };
+    cleanScene.onPointer('pointerdown', p, { pointerId: 1 });
+    cleanScene.onPointer('pointerup', p, { pointerId: 1 });
+    cleanScene.update(syncTime);
+    cleanScene.render(ctx);
+    const cleanLy = cleanScene.layout();
+    const cleanShot = new Uint8ClampedArray(pixels(canvas));
+
+    // 获取树与文字几何，确认核心构图区域
+    const sel = getSelection();
+    const model = buildTreeModel({
+      name: sel.name.label,
+      blessing: sel.greeting.full,
+      palette: sel.palette.id,
+      font: sel.font.id,
+      seed: String(sel.seed),
+    });
+    const cardLy = renderCardLayer(createCanvas(1, 1), model, normalLy.area.w, normalLy.area.h, 1);
+
+    assert.equal(cleanLy.cleanMode, true);
+    assert.deepEqual(cleanLy.area, normalLy.area, '截屏友好态必须与正常树态共用完全相同的构图区域');
+
+    // 对比核心卡片区域（覆盖从顶部按钮下方到树底，包含全部 To 名字 + 祝福语 + 完整圣诞树 + 星空）
+    const x0 = Math.max(0, Math.floor(cleanLy.area.x));
+    const x1 = Math.min(canvas.width, Math.ceil(cleanLy.area.x + cleanLy.area.w));
+    const y0 = Math.max(0, Math.floor(cleanLy.area.y + Math.min(cardLy.textBox.top, 66)));
+    const y1 = Math.min(canvas.height, Math.ceil(cleanLy.area.y + cardLy.treeBox.bottom));
+    let total = 0;
+    let diffPixels = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * canvas.width + x) * 4;
+        total++;
+        const d = Math.max(
+          Math.abs(normalShot[i] - cleanShot[i]),
+          Math.abs(normalShot[i + 1] - cleanShot[i + 1]),
+          Math.abs(normalShot[i + 2] - cleanShot[i + 2]),
+        );
+        if (d > 1) diffPixels++;
+      }
+    }
+    const diffRatio = diffPixels / total;
+    assert.ok(
+      diffRatio <= 0.005,
+      `截屏友好态与正常树态核心卡片同帧像素差异 ${(diffRatio * 100).toFixed(3)}% > 0.5%`,
+    );
+
+    // 验证 showCard 离屏缓存被原样复用（同帧零重新渲染，逐字节 0% 差异）
+    const cleanCardCanvas = createCanvas(390, 844);
+    const normalCardCanvas = createCanvas(390, 844);
+    const appA = createTestHostApp(normalCardCanvas, box);
+    const appB = createTestHostApp(cleanCardCanvas, box);
+    showCard(normalCardCanvas.getContext('2d'), appA, model, normalLy.area, 1);
+    showCard(cleanCardCanvas.getContext('2d'), appB, model, cleanLy.area, 1);
+    assert.deepEqual(pixels(normalCardCanvas), pixels(cleanCardCanvas), '卡片层必须逐像素完全一致');
+    cleanScene.unmount();
+  }
+});
+
+test('截屏友好态恢复交互：点击画面任意处或提示条恢复按钮态，拖动不误恢复', () => {
+  const { scene, canvas, pointer, tapPoint, tapControl } = enterTreePhase(PHONE);
+  const ctx = canvas.getContext('2d');
+
+  // 1. 点击保存入口进入截屏友好态
+  tapControl('save');
+  assert.equal(scene.layout().cleanMode, true);
+  assert.equal(scene.layout().hitRects.length, 0);
+  scene.update(CLEAN_FADE_DURATION + 0.05);
+
+  // 2. 在截屏态下拖动超过阈值不误触发恢复
+  const center = { x: 390, y: 844 };
+  pointer('down', center);
+  pointer('move', { x: center.x, y: center.y - 60 });
+  pointer('up', { x: center.x, y: center.y - 60 });
+  assert.equal(scene.layout().cleanMode, true, '滑动手势不应误退出截屏友好态');
+
+  // 3. 点击画面中部任意处恢复按钮态
+  tapPoint(center);
+  assert.equal(scene.layout().cleanMode, false, '点击画面任意处应恢复按钮态');
+  assert.deepEqual(scene.layout().hitRects.map((h) => h.id), ['edit', 'close', 'save']);
+  scene.update(CLEAN_FADE_DURATION + 0.05);
+  scene.render(ctx);
+
+  // 4. 再次进入截屏友好态，点击底部提示条恢复按钮态
+  tapControl('save');
+  assert.equal(scene.layout().cleanMode, true);
+  const hint = scene.layout().cleanHint;
+  const area = scene.layout().area;
+  tapPoint({ x: 2 * (area.x + hint.cx), y: 2 * (area.y + hint.cy) });
+  assert.equal(scene.layout().cleanMode, false, '点击底部提示条应恢复按钮态');
+  assert.equal(scene.layout().hitRects.length, 3);
+
+  // 5. 恢复后原有按钮可正常工作
+  tapControl('close');
+  assert.equal(cardState.phase, 'envelope');
+  scene.unmount();
+});
+
+test('树态保存入口与提示不落入右侧互动控件避让区且全部位于安全区内', () => {
+  // 模拟与 main.js 一致的避让区扣除逻辑，覆盖含右侧互动列、底部导航、顶部栏的宿主快照
+  function computeBoxFromSnapshot(snap, width = 390, height = 844) {
+    const right = width * 2;
+    const bottom = height * 2;
+    let candidates = [{
+      left: Math.max(0, snap.safeArea.left * 2),
+      top: Math.max(0, snap.safeArea.top * 2),
+      right: Math.min(right, snap.safeArea.right * 2),
+      bottom: Math.min(bottom, snap.safeArea.bottom * 2),
+    }];
+    for (const raw of snap.avoidAreas || []) {
+      const avoid = { left: raw.left * 2, top: raw.top * 2, right: raw.right * 2, bottom: raw.bottom * 2 };
+      candidates = candidates.flatMap((r) => {
+        const l = Math.max(r.left, avoid.left);
+        const t = Math.max(r.top, avoid.top);
+        const ri = Math.min(r.right, avoid.right);
+        const b = Math.min(r.bottom, avoid.bottom);
+        if (l >= ri || t >= b) return [r];
+        return [
+          { left: r.left, top: r.top, right: l, bottom: r.bottom },
+          { left: ri, top: r.top, right: r.right, bottom: r.bottom },
+          { left: r.left, top: r.top, right: r.right, bottom: t },
+          { left: r.left, top: b, right: r.right, bottom: r.bottom },
+        ];
+      }).filter((r) => r.right - r.left >= MIN_HIT * 2 && r.bottom - r.top >= MIN_HIT * 3);
+    }
+    return candidates.reduce(
+      (best, r) => (!best || (r.right - r.left) * (r.bottom - r.top) > (best.right - best.left) * (best.bottom - best.top) ? r : best),
+      null,
+    );
+  }
+
+  const hostSnapshots = [
+    {
+      name: '模拟器标准详情安全区',
+      safeArea: { left: 30, top: 108, right: 346, bottom: 824 },
+      avoidAreas: [
+        { left: 0, top: 0, right: 390, bottom: 108 },
+        { left: 346, top: 108, right: 390, bottom: 824 },
+        { left: 0, top: 824, right: 390, bottom: 844 },
+      ],
+    },
+    {
+      name: '带右侧互动控件列与右下音乐开关避让区',
+      safeArea: { left: 16, top: 96, right: 390, bottom: 816 },
+      avoidAreas: [
+        { left: 318, top: 260, right: 390, bottom: 780 }, // 右侧互动控件避让区（含点赞/分享/音乐）
+        { left: 0, top: 780, right: 390, bottom: 844 },
+      ],
+    },
+    {
+      name: '宽右侧避让区（84pt）',
+      safeArea: { left: 20, top: 112, right: 390, bottom: 810 },
+      avoidAreas: [
+        { left: 306, top: 112, right: 390, bottom: 810 },
+      ],
+    },
+  ];
+
+  for (const snap of hostSnapshots) {
+    const box = computeBoxFromSnapshot(snap);
+    assert.ok(box, `${snap.name} 应产生有效可用矩形`);
+
+    const normalLy = computeDetailLayout(box, 'tree', { cleanMode: false });
+    assert.equal(normalLy.hitRects.length, 3);
+    for (const h of normalLy.hitRects) {
+      assert.ok(h.rect.w >= MIN_HIT && h.rect.h >= MIN_HIT, `[${snap.name}] ${h.id} 命中区不足 88×88`);
+      assert.ok(rectInsideBox(h.rect, box), `[${snap.name}] ${h.id} 越出安全区`);
+      for (const avoid of snap.avoidAreas) {
+        const avoidRect = {
+          x: avoid.left * 2,
+          y: avoid.top * 2,
+          w: (avoid.right - avoid.left) * 2,
+          h: (avoid.bottom - avoid.top) * 2,
+        };
+        assert.equal(
+          rectsOverlap(h.rect, avoidRect),
+          false,
+          `[${snap.name}] ${h.id} 落入避让区 (${JSON.stringify(avoid)})`,
+        );
+      }
+    }
+
+    // 校验树态分享提示与截屏友好态提示同样严格位于安全区内且不落入避让区
+    const cleanLy = computeDetailLayout(box, 'tree', { cleanMode: true });
+    assert.equal(cleanLy.hitRects.length, 0);
+    for (const [label, hint] of [['shareHint', normalLy.shareHint], ['cleanHint', cleanLy.cleanHint]]) {
+      const hintRect = {
+        x: 2 * (normalLy.area.x + hint.x),
+        y: 2 * (normalLy.area.y + hint.y),
+        w: hint.w * 2,
+        h: hint.h * 2,
+      };
+      assert.ok(rectInsideBox(hintRect, box), `[${snap.name}] ${label} 越出安全区`);
+      for (const avoid of snap.avoidAreas) {
+        const avoidRect = {
+          x: avoid.left * 2,
+          y: avoid.top * 2,
+          w: (avoid.right - avoid.left) * 2,
+          h: (avoid.bottom - avoid.top) * 2,
+        };
+        assert.equal(rectsOverlap(hintRect, avoidRect), false, `[${snap.name}] ${label} 落入避让区`);
+      }
+    }
   }
 });

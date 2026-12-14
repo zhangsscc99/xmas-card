@@ -45,13 +45,27 @@ export async function prepareScene() {
   }
 }
 
+export const CLEAN_FADE_DURATION = 0.22;
+
 export function createScene() {
   let app, press, form, cacheKey;
   let time = 0;
-  const ui = { scroll: 0, nameOpen: false, blessingOpen: false, draft: '', replace: true };
+  const ui = {
+    scroll: 0,
+    nameOpen: false,
+    blessingOpen: false,
+    draft: '',
+    replace: true,
+    cleanMode: false,
+    chromeAlpha: 1,
+  };
 
   function layout() {
-    const ly = computeDetailLayout(app.box, state.phase, { ...ui, customColorOpen: state.customColorOpen });
+    const ly = computeDetailLayout(app.box, state.phase, {
+      ...ui,
+      cleanMode: state.phase === 'tree' && ui.cleanMode,
+      customColorOpen: state.customColorOpen,
+    });
     ui.scroll = ly.scroll;
     return ly;
   }
@@ -143,17 +157,25 @@ export function createScene() {
           reveal('name');
           return;
         }
-        ui.nameOpen = ui.blessingOpen = false;
+        ui.nameOpen = ui.blessingOpen = ui.cleanMode = false;
+        ui.chromeAlpha = 1;
         toggleCustomColorOpen(false);
         generateCard();
         break;
       case 'open':
         if (startOpenEnvelope()) burst(app, { x: app.W / 2, y: app.H / 2 });
         break;
+      case 'save':
+        ui.cleanMode = true;
+        break;
       case 'close':
+        ui.cleanMode = false;
+        ui.chromeAlpha = 1;
         closeEnvelope();
         break;
       case 'edit':
+        ui.cleanMode = false;
+        ui.chromeAlpha = 1;
         resetToSelect();
         ui.scroll = 0;
         break;
@@ -178,7 +200,13 @@ export function createScene() {
     if (type === 'pointerdown') {
       if (press || !inside({ x, y: p.y / 2 - ly.area.y }, { ...ly.area, x: 0, y: 0 })) return;
       const hit = ly.hitRects.find((hit) => inside(p, hit.rect));
-      press = { id: e.pointerId, start: p, scroll: ly.scroll, hit };
+      press = {
+        id: e.pointerId,
+        start: p,
+        scroll: ly.scroll,
+        hit,
+        cleanExit: state.phase === 'tree' && ui.cleanMode,
+      };
       return;
     }
     if (!press || press.id !== e.pointerId) return;
@@ -196,7 +224,11 @@ export function createScene() {
     if (press.mode === 'scroll') scrollBy(press.scroll - dy / 2 - ui.scroll);
     else if (press.mode === 'slider') adjust(hit.item, x);
     if (type === 'pointerup') {
-      if (!press.mode && hit && inside(p, hit.rect)) {
+      if (!press.mode && press.cleanExit) {
+        ui.cleanMode = false;
+        app.vibrate();
+        app.invalidate();
+      } else if (!press.mode && hit && inside(p, hit.rect)) {
         if (slider) adjust(hit.item, x);
         else activate(hit.item);
       }
@@ -254,6 +286,8 @@ export function createScene() {
       app = host;
     },
     unmount() {
+      ui.cleanMode = false;
+      ui.chromeAlpha = 1;
       press = form = cacheKey = app = null;
     },
     onLayout() {
@@ -268,6 +302,18 @@ export function createScene() {
     update(dt) {
       time += dt;
       advanceOpenAnimation(dt);
+      if (state.phase !== 'tree') {
+        ui.cleanMode = false;
+        ui.chromeAlpha = 1;
+      } else {
+        const target = ui.cleanMode ? 0 : 1;
+        if (ui.chromeAlpha !== target) {
+          const step = dt / CLEAN_FADE_DURATION;
+          ui.chromeAlpha = ui.chromeAlpha < target
+            ? Math.min(target, ui.chromeAlpha + step)
+            : Math.max(target, ui.chromeAlpha - step);
+        }
+      }
       return true;
     },
     render(ctx) {
@@ -288,7 +334,18 @@ export function createScene() {
         }
         if (ly.envelope && elapsed < 0.96)
           showEnvelope(ctx, ly.envelope, sel, elapsed, press?.hit?.id === 'open');
-        if (!state.opening) paintNavigation(ctx, ly, sel, app.font, config);
+        if (!state.opening) {
+          const isTree = state.phase === 'tree';
+          const chromeLy =
+            isTree && ui.cleanMode && ui.chromeAlpha > 0.005
+              ? computeDetailLayout(app.box, 'tree', { ...ui, cleanMode: false })
+              : ly;
+          paintNavigation(ctx, ly, sel, app.font, config, {
+            chromeAlpha: isTree ? ui.chromeAlpha : 1,
+            chromeControls: chromeLy.controls,
+            shareHint: chromeLy.shareHint,
+          });
+        }
       }
       ctx.restore();
     },
