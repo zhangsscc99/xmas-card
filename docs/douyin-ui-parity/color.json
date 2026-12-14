@@ -1,0 +1,175 @@
+{
+  "steps": [
+    {
+      "id": "theme",
+      "name": "换色",
+      "scene": "feed",
+      "canvas_point": {
+        "x": 0.44,
+        "y": 0.43
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.18,
+          "y": 0.34,
+          "width": 0.52,
+          "height": 0.2,
+          "min_fraction": 0.025
+        }
+      }
+    },
+    {
+      "id": "custom",
+      "name": "定制颜色",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.735
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "tone",
+      "name": "调色",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.2821,
+        "y": 0.7962
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "fold",
+      "name": "收起定制颜色",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.622
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "scroll",
+      "name": "下滑至表单底部",
+      "scene": "detail",
+      "gesture": {
+        "type": "drag",
+        "duration_ms": 500,
+        "dx": 0,
+        "dy": -470
+      },
+      "canvas_point": {
+        "x": 0.4872,
+        "y": 0.8839
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "font",
+      "name": "龙藏手写",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.2282,
+        "y": 0.3827
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.115,
+          "y": 0.35,
+          "width": 0.74,
+          "height": 0.14,
+          "min_fraction": 0.01
+        }
+      }
+    },
+    {
+      "id": "wish",
+      "name": "换一句",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.7667,
+        "y": 0.7121
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.12,
+          "y": 0.75,
+          "width": 0.72,
+          "height": 0.066,
+          "min_fraction": 0.01
+        }
+      }
+    },
+    {
+      "id": "seal",
+      "name": "装进圣诞信封",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.8874
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    }
+  ]
+}

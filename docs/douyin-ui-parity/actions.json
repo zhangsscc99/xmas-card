@@ -1,0 +1,256 @@
+{
+  "steps": [
+    {
+      "id": "theme",
+      "name": "换色",
+      "scene": "feed",
+      "canvas_point": {
+        "x": 0.44,
+        "y": 0.43
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.18,
+          "y": 0.34,
+          "width": 0.52,
+          "height": 0.2,
+          "min_fraction": 0.025
+        }
+      }
+    },
+    {
+      "id": "names",
+      "name": "点字拼名字",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.4953
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "xia",
+      "name": "点夏",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.6333,
+        "y": 0.8187
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.13,
+          "y": 0.44,
+          "width": 0.22,
+          "height": 0.06,
+          "min_fraction": 0.01
+        }
+      }
+    },
+    {
+      "id": "ning",
+      "name": "拼成夏宁",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.3308,
+        "y": 0.8187
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.13,
+          "y": 0.44,
+          "width": 0.22,
+          "height": 0.06,
+          "min_fraction": 0.01
+        }
+      }
+    },
+    {
+      "id": "done",
+      "name": "完成拼名",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.7333,
+        "y": 0.936
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "scroll",
+      "name": "下滑至表单底部",
+      "scene": "detail",
+      "gesture": {
+        "type": "drag",
+        "duration_ms": 500,
+        "dx": 0,
+        "dy": -470
+      },
+      "canvas_point": {
+        "x": 0.4872,
+        "y": 0.8839
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "font",
+      "name": "龙藏手写",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.2282,
+        "y": 0.3827
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.115,
+          "y": 0.35,
+          "width": 0.74,
+          "height": 0.14,
+          "min_fraction": 0.01
+        }
+      }
+    },
+    {
+      "id": "wish",
+      "name": "换一句",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.7667,
+        "y": 0.7121
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.12,
+          "y": 0.75,
+          "width": 0.72,
+          "height": 0.066,
+          "min_fraction": 0.01
+        }
+      }
+    },
+    {
+      "id": "seal",
+      "name": "装进圣诞信封",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.8874
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "open",
+      "name": "拆信",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.5782
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.26,
+          "y": 0.45,
+          "width": 0.45,
+          "height": 0.21,
+          "min_fraction": 0.003
+        }
+      }
+    },
+    {
+      "id": "tree",
+      "name": "树态",
+      "scene": "detail",
+      "gesture": {
+        "type": "wait",
+        "duration_ms": 2100
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "close",
+      "name": "合上信封",
+      "scene": "detail",
+      "gesture": {
+        "type": "tap"
+      },
+      "canvas_point": {
+        "x": 0.7256,
+        "y": 0.1682
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    }
+  ]
+}

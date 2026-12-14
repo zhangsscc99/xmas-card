@@ -24,12 +24,8 @@ import {
   toggleCustomColorOpen,
   getCustomHex,
   selectGreeting,
-  selectGreetingGroup,
-  nextGreetingPage,
-  prevGreetingPage,
-  pickRandomGreeting,
   selectFont,
-  setActiveTab,
+  NAME_CHARS, SEPARATOR, validName, appendNameChar, selectComposedName, CARD_FONTS,
   generateCard,
   closeEnvelope,
   startOpenEnvelope,
@@ -41,7 +37,7 @@ import {
   restoreProgressSnapshot,
 } from '../card-data.js';
 import {
-  EN_PARTNER_FONTS,
+  BUNDLED_FONTS, EN_PARTNER_FONTS,
   UI_FONT_SPEC,
   isEnglishText,
   loadAllBundledFonts,
@@ -64,7 +60,7 @@ import {
 } from '../shared/card-layout.js';
 import { rectsOverlap, rectInsideBox } from '../ui-kit.js';
 import { buildTreeModel, renderTreeCanvas } from '../shared/tree-renderer.js';
-import { showBackdrop, renderCardLayer, fitCard } from '../stage.js';
+import { showBackdrop, renderCardLayer, showCard } from '../stage.js';
 import { showEnvelope, envelopeAssets } from '../envelope-frames.js';
 import { clampText } from '../../web/assets/url-state.js';
 import { createScene as createFeedScene, computeFeedLayout } from '../scenes/feed.js';
@@ -255,7 +251,7 @@ test('42 句祝福语池子完整性（中 32 / 英 10 / 全部 <=16 字）& 随
   // 3 款中文手写 + 3 款英文搭档 + UI 无衬线 TTF 全部随包，真 TrueType(glyf) 且无 woff2
   assert.equal(HANDWRITE_FONTS.length, 3, '中文手写字体应为 3 款');
   assert.equal(EN_PARTNER_FONTS.length, 3, '英文手写搭档应为 3 款（Caveat / Kalam / Sacramento）');
-  const allFontSpecs = [UI_FONT_SPEC, ...HANDWRITE_FONTS, ...EN_PARTNER_FONTS];
+  const allFontSpecs = BUNDLED_FONTS;
   const cmapById = new Map();
   for (const spec of allFontSpecs) {
     assert.ok(spec.path.endsWith('.ttf'), `随包字体必须为 .ttf: ${spec.path}`);
@@ -271,11 +267,11 @@ test('42 句祝福语池子完整性（中 32 / 英 10 / 全部 <=16 字）& 随
   const fontFiles = fs.readdirSync(path.join(DOUYIN_DIR, 'fonts'));
   assert.equal(fontFiles.some((f) => f.endsWith('.woff2')), false, 'douyin/fonts/ 禁止保留 .woff2');
 
-  // 校验界面 UI 文案与 42 句全部字符在 NotoSansSC-Subset.ttf 中 100% 覆盖（零方框）
+  // 校验界面 UI 文案与 42 句全部字符在 StarlightSans-Subset.ttf 中 100% 覆盖（零方框）
   const uiCmap = cmapById.get(UI_FONT_SPEC.id);
   const runtimeFiles = [
     'card-data.js',
-    'stage.js',
+    'stage.js', 'detail-layout.js', 'detail-paint.js',
     'envelope-frames.js',
     'fonts.js',
     'main.js',
@@ -299,10 +295,11 @@ test('42 句祝福语池子完整性（中 32 / 英 10 / 全部 <=16 字）& 随
       }
     }
   }
-  assert.deepEqual([...missingUi], [], `NotoSansSC-Subset.ttf 缺少界面字符: ${[...missingUi].join('')}`);
+  assert.deepEqual([...missingUi], [], `StarlightSans-Subset.ttf 缺少界面字符: ${[...missingUi].join('')}`);
 
   // 校验 32 句中文祝福 + 6 名字 + 3 手写字体名在 3 款中文手写 TTF 中 100% 覆盖
   const hwZhChars = new Set(Array.from('，。、；：！？圣诞快乐'));
+  for (const c of [...NAME_CHARS, SEPARATOR]) hwZhChars.add(c);
   for (const n of NAMES) for (const c of Array.from(n.label)) hwZhChars.add(c);
   for (const g of zhList) for (const c of Array.from(g.full)) hwZhChars.add(c);
   for (const f of HANDWRITE_FONTS) for (const c of Array.from(f.name)) hwZhChars.add(c);
@@ -330,7 +327,7 @@ test('竖排逻辑与列序参数已彻底删除（零残留代码 & 旧云档�
   );
   const runtimeFiles = [
     'card-data.js',
-    'stage.js',
+    'stage.js', 'detail-layout.js', 'detail-paint.js',
     'envelope-frames.js',
     'fonts.js',
     'main.js',
@@ -405,16 +402,15 @@ test('横排文字包围盒内树像素 = 0（画布像素扫描断言）& 原�
           font: fontSpec.id, seed: 'audit', palette: PALETTES[0].id };
         const ly = renderTreeCanvas(treeCanvas, buildTreeModel(card));
         const topContour = scanTreeTopContour(tCtx, 390, 844);
-        const { editBtn } = computeDetailLayout(box, 'tree');
-        const unit = Math.min(390/W, 844/H);
-        const safe = { left: box.left * unit, right: box.right * unit, top: box.top * unit };
-        const { x, y, scale } = fitCard(ly, safe, (editBtn.y - 8) * unit);
+        // 实际按安全区重新调用内核，验证渲染目标而非事后收纳变换。
+        const { area, editBtn } = computeDetailLayout(box, 'tree');
+        const actual = renderCardLayer(createCanvas(1,1), buildTreeModel(card), area.w, area.h, 1);
 
         // 1. 树占比 >= 92% 且严格居中（偏差 <= 1%）
         assert.equal(ly.orientation, 'horizontal');
         assert.ok(ly.treeWidthRatio >= 0.92, `[${label}] 树宽占比 ${ly.treeWidthRatio} < 0.92`);
         assert.ok(ly.treeCenterOffsetRatio <= 0.01, `[${label}] 树水平居中偏移过大: ${ly.treeCenterOffsetRatio}`);
-        assert.ok(y + ly.treeBox.bottom * scale <= editBtn.y * unit, `[${label}] 树底压住底部按钮`);
+        assert.ok(actual.treeBox.bottom <= area.h, `[${label}] 树底越界`);
         assert.ok(Array.from(card.blessing).length <= MAX_BLESSING_CHARS);
 
         // 2. 横排文字顺序：收件人在祝福语上方，且整体严格位于安全区内
@@ -422,10 +418,10 @@ test('横排文字包围盒内树像素 = 0（画布像素扫描断言）& 原�
         const blessLine0 = ly.lines.find((l) => l.role === 'blessing');
         assert.ok(recLine && blessLine0, '应同时存在收件人与祝福语横排行');
         assert.ok(recLine.y + recLine.height <= blessLine0.y + 0.5, '横排版式中收件人应在祝福语上方');
-        assert.ok(x + ly.textBox.left * scale >= safe.left - 1e-6, `[${label}] 文字越出安全区左边`);
-        assert.ok(x + ly.textBox.right * scale <= safe.right + 1e-6, `[${label}] 文字越出安全区右边`);
-        assert.ok(y + ly.textBox.top * scale >= safe.top - 1e-6, `[${label}] 文字越出安全区顶边`);
-        assert.ok(y + ly.textBox.bottom * scale <= (editBtn.y - 8) * unit, `[${label}] 文字压到底部按钮`);
+        assert.ok(actual.textBox.left >= 0, `[${label}] 文字越出安全区左边`);
+        assert.ok(actual.textBox.right <= area.w, `[${label}] 文字越出安全区右边`);
+        assert.ok(actual.textBox.top >= editBtn.y + editBtn.h, `[${label}] 文字越出安全区顶边`);
+        assert.ok(actual.textBox.bottom < actual.treeBox.top + 10, `[${label}] 文字压到底部按钮`);
 
         // 3. 三大禁区零重叠
         assert.equal(boxesOverlap(ly.textBox, ly.forbiddenZones.topper), false, `[${label}] 文字遮挡树顶星`);
@@ -457,7 +453,7 @@ test('英文祝福语必须命中 dy.loadFont 加载的英文手写搭档字体�
   const prevDy = globalThis.dy;
   const loadedPaths = [];
   const mockFamilyByPath = {
-    'fonts/NotoSansSC-Subset.ttf': 'DyHostUiSans',
+    'fonts/StarlightSans-Subset.ttf': 'DyHostUiSans',
     'fonts/LongCang-Subset.ttf': 'DyHostLongCang',
     'fonts/Yozai-Subset.ttf': 'DyHostYozai',
     'fonts/MaShanZheng-Subset.ttf': 'DyHostMaShanZheng',
@@ -583,65 +579,62 @@ test('同参数确定性 & 换名/换色/换句(含英文)/换字体/定制色(H
   );
 });
 
-test('定制颜色内联三段式（开→调色→关保色→再开保色）与无弹层交互', () => {
+function detailHost(box = FALLBACK_BOX) {
   resetToSelect();
-  selectPalette(0);
-  setActiveTab(1);
-  cardState.customColorOpen = false;
-
-  const canvas = createCanvas(390, 844);
-  const app = createTestHostApp(canvas, FALLBACK_BOX);
-  const detailScene = createDetailScene();
-  detailScene.mount(app);
-
-  // 1. 初始未展开：点击「定制颜色」内联展开
-  const lyClosed = computeDetailLayout(FALLBACK_BOX, 'select', 1, { customColorOpen: false });
-  assert.equal(lyClosed.sliders, null);
-  const btnCenter = {
-    x: lyClosed.customColorBtn.x + lyClosed.customColorBtn.w / 2,
-    y: lyClosed.customColorBtn.y + lyClosed.customColorBtn.h / 2,
-  };
-  detailScene.onPointer('pointerdown', btnCenter, { pointerId: 1 });
-  detailScene.onPointer('pointerup', btnCenter, { pointerId: 1 });
-  assert.equal(cardState.customColorOpen, true);
-  assert.equal(cardState.useCustomColor, true);
-
-  // 2. 拖动 H/S/L 滑条实时更新 HEX
-  const lyOpen = computeDetailLayout(FALLBACK_BOX, 'select', 1, { customColorOpen: true });
-  assert.equal(lyOpen.sliders.length, 3);
-  const hexBeforeDrag = getCustomHex();
-  const [hSlider, sSlider, lSlider] = lyOpen.sliders;
-  detailScene.onPointer('pointerdown', { x: hSlider.track.x + hSlider.track.w * 0.55, y: hSlider.y + hSlider.h / 2 }, { pointerId: 2 });
-  detailScene.onPointer('pointermove', { x: hSlider.track.x + hSlider.track.w * 0.62, y: hSlider.y + hSlider.h / 2 }, { pointerId: 2 });
-  detailScene.onPointer('pointerup', { x: hSlider.track.x + hSlider.track.w * 0.62, y: hSlider.y + hSlider.h / 2 }, { pointerId: 2 });
-  detailScene.onPointer('pointerdown', { x: sSlider.track.x + sSlider.track.w * 0.85, y: sSlider.y + sSlider.h / 2 }, { pointerId: 3 });
-  detailScene.onPointer('pointerup', { x: sSlider.track.x + sSlider.track.w * 0.85, y: sSlider.y + sSlider.h / 2 }, { pointerId: 3 });
-  detailScene.onPointer('pointerdown', { x: lSlider.track.x + lSlider.track.w * 0.52, y: lSlider.y + lSlider.h / 2 }, { pointerId: 4 });
-  detailScene.onPointer('pointerup', { x: lSlider.track.x + lSlider.track.w * 0.52, y: lSlider.y + lSlider.h / 2 }, { pointerId: 4 });
-
-  const tunedHex = getCustomHex();
-  assert.notEqual(tunedHex, hexBeforeDrag);
-  assert.match(tunedHex, /^#[0-9a-f]{6}$/);
-
-  // 3. 再次点击收起，保留颜色与 HEX
-  const openBtnCenter = {
-    x: lyOpen.customColorBtn.x + lyOpen.customColorBtn.w / 2,
-    y: lyOpen.customColorBtn.y + lyOpen.customColorBtn.h / 2,
-  };
-  detailScene.onPointer('pointerdown', openBtnCenter, { pointerId: 5 });
-  detailScene.onPointer('pointerup', openBtnCenter, { pointerId: 5 });
-  assert.equal(cardState.customColorOpen, false);
-  assert.equal(cardState.useCustomColor, true);
-  assert.equal(getCustomHex(), tunedHex);
-
-  // 4. 第三次点击重新展开，上次颜色仍在
-  detailScene.onPointer('pointerdown', btnCenter, { pointerId: 6 });
-  detailScene.onPointer('pointerup', btnCenter, { pointerId: 6 });
-  assert.equal(cardState.customColorOpen, true);
-  assert.equal(getCustomHex(), tunedHex);
-
   toggleCustomColorOpen(false);
-  detailScene.unmount();
+  const scene = createDetailScene();
+  scene.mount(createTestHostApp(createCanvas(390,844),box));
+  function hit(id, value) {
+    const find = r => r.id === id && (value === undefined || r.value === value);
+    const ly = scene.layout();
+    const item = ly.controls.find(find);
+    assert.ok(item, id + ' ' + value);
+    if (!ly.hitRects.some(h => find(h.item))) scene.scrollBy(item.y - ly.scroll - 30);
+    const current = scene.layout().hitRects.find(h => find(h.item));
+    assert.ok(current, id + ' in safe area');
+    const { x,y,w,h } = current.rect;
+    return { x:x+w/2, y:y+h/2 };
+  }
+  function pointer(type,p) { scene.onPointer('pointer'+type,p,{pointerId:1}); }
+  function tap(id,value) {
+    const p = hit(id,value);
+    pointer('down',p);
+    pointer('up',p);
+  }
+  return { scene, hit, pointer, tap };
+}
+
+test('定制颜色内联三段式（开→调色→关保色→再开保色）与无弹层交互', () => {
+  selectPalette(0);
+  const { scene, tap, pointer, hit } = detailHost();
+  assert.equal(scene.layout().sliders,null);
+  tap('custom');
+  assert.equal(cardState.customColorOpen,true);
+  assert.equal(cardState.useCustomColor,true);
+  assert.equal(scene.layout().sliders.length,3);
+  tap('cyan');
+  assert.equal(getCustomHex(), '#4ceaea');
+  const before = getCustomHex();
+  for (const [channel,ratio] of [['H',.62],['S',.85],['L',.52]]) {
+    const p = hit('slider',channel);
+    const ly = scene.layout();
+    const track = ly.sliders.find(r=>r.value===channel).track;
+    const q = { ...p, x:2*(ly.area.x + track.x + track.w*ratio) };
+    pointer('down',p);
+    pointer('move',q);
+    pointer('up',q);
+    assert.equal(cardState['custom'+channel],Math.round(ratio*(channel==='H'?359:100)));
+  }
+  const tuned = getCustomHex();
+  assert.notEqual(tuned,before);
+  assert.match(tuned,/^#[0-9a-f]{6}$/);
+  for (const open of [false,true,false]) {
+    tap('custom');
+    assert.equal(cardState.customColorOpen,open);
+    assert.equal(cardState.useCustomColor,true);
+    assert.equal(getCustomHex(),tuned);
+  }
+  scene.unmount();
 });
 
 test('定制色派生规则、深色夜空层次与横排逐字对比度 >= 4.5:1（含极端色）', () => {
@@ -696,63 +689,32 @@ test('定制色派生规则、深色夜空层次与横排逐字对比度 >= 4.5:
 });
 
 test('42 句分组点选交互（切组/翻页/点选/随机一句）覆盖全部 42 句', () => {
-  resetToSelect();
-  setActiveTab(2);
+  const { scene, tap } = detailHost();
   selectGreeting(0);
-
-  const canvas = createCanvas(390, 844);
-  const app = createTestHostApp(canvas, FALLBACK_BOX);
-  const detailScene = createDetailScene();
-  detailScene.mount(app);
-
-  // 遍历 5 个分组与各自全部页，验证通过真实点击可达全部 42 句
+  tap('blessing');
   const reached = new Set();
   for (const grp of BLESSING_GROUPS) {
-    const ly0 = computeDetailLayout(FALLBACK_BOX, 'select', 2, {
-      greetingGroup: cardState.greetingGroup,
-      greetingPage: cardState.greetingPage,
-    });
-    const grpBtn = ly0.groupButtons.find((b) => b.groupId === grp.id);
-    assert.ok(grpBtn);
-    detailScene.onPointer('pointerdown', { x: grpBtn.x + grpBtn.w / 2, y: grpBtn.y + grpBtn.h / 2 }, { pointerId: 1 });
-    assert.equal(cardState.greetingGroup, grp.id);
-    assert.equal(cardState.greetingPage, 0);
-
+    tap('group', grp.id);
+    assert.equal(cardState.greetingGroup,grp.id);
+    assert.equal(cardState.greetingPage,0);
     const pages = getGroupPageCount(grp.id);
-    for (let p = 0; p < pages; p++) {
-      const lyP = computeDetailLayout(FALLBACK_BOX, 'select', 2, {
-        greetingGroup: cardState.greetingGroup,
-        greetingPage: cardState.greetingPage,
-      });
-      assert.ok(lyP.greetingItems.length >= 1 && lyP.greetingItems.length <= GREETING_PAGE_SIZE);
-      for (const itemRect of lyP.greetingItems) {
-        detailScene.onPointer('pointerdown', { x: itemRect.x + itemRect.w / 2, y: itemRect.y + itemRect.h / 2 }, { pointerId: 2 });
+    for (let pg=0; pg<pages; pg++) {
+      const items = scene.layout().controls.filter(r=>r.id==='wish');
+      assert.ok(items.length>=1 && items.length<=GREETING_PAGE_SIZE);
+      for (const item of items) {
+        tap('wish',item.value);
         reached.add(getSelection().greeting.id);
       }
-      if (p < pages - 1) {
-        const nextBtn = lyP.greetingPager.nextBtn;
-        detailScene.onPointer('pointerdown', { x: nextBtn.x + nextBtn.w / 2, y: nextBtn.y + nextBtn.h / 2 }, { pointerId: 3 });
-      }
+      if (pg<pages-1) tap('pager','下一页');
     }
   }
-  assert.equal(reached.size, 42, `分组点选应覆盖全部 42 句，实测 ${reached.size}`);
-
-  // 上一页 & 随机一句交互
-  const lyNow = computeDetailLayout(FALLBACK_BOX, 'select', 2, {
-    greetingGroup: cardState.greetingGroup,
-    greetingPage: cardState.greetingPage,
-  });
-  const beforeIdx = cardState.greetingIndex;
-  detailScene.onPointer('pointerdown', {
-    x: lyNow.greetingPager.randBtn.x + lyNow.greetingPager.randBtn.w / 2,
-    y: lyNow.greetingPager.randBtn.y + lyNow.greetingPager.randBtn.h / 2,
-  }, { pointerId: 4 });
-  assert.notEqual(cardState.greetingIndex, beforeIdx, '点「随机一句」应切换到不同祝福语');
-
-  prevGreetingPage();
-  nextGreetingPage();
-  pickRandomGreeting(() => 0.5);
-  detailScene.unmount();
+  assert.equal(reached.size,42);
+  tap('pager','上一页');
+  assert.equal(cardState.greetingPage,1);
+  const before = cardState.greetingIndex;
+  tap('inspire');
+  assert.notEqual(cardState.greetingIndex,before);
+  scene.unmount();
 });
 
 test('蝴蝶结丝带信封随配色变化、参与开封动画及状态机复位断言（含合上信封）', async () => {
@@ -798,7 +760,7 @@ test('蝴蝶结丝带信封随配色变化、参与开封动画及状态机复�
   // 再生成一棵：状态完整复位
   regenerateCard(() => 0.1);
   assert.equal(cardState.phase, 'select');
-  assert.equal(cardState.activeTab, 0);
+  assert.equal('activeTab' in cardState, false);
   assert.equal(cardState.opening, false);
   assert.equal(cardState.openProgress, 0);
   assert.equal(cardState.useCustomColor, false);
@@ -868,7 +830,7 @@ test('Feed 模式（仅独立单击）与 Detail 三阶段画布均非空且交�
   assert.equal(new Set(Object.values(phaseHashes)).size, 3);
 });
 
-test('全部命中区 >= 88×88、互不重叠且严格位于安全区内（覆盖 4 套安全区、全部 5 祝福分组与分页、定制色展开态）', () => {
+test('全部命中区 >= 88×88、互不重叠且严格位于安全区内（覆盖 5 套安全区、全部 5 祝福分组与分页、定制色展开态）', () => {
   const boxes = [
     { name: 'FALLBACK', box: FALLBACK_BOX },
     { name: 'TIGHT', box: TIGHT_BOX },
@@ -885,43 +847,34 @@ test('全部命中区 >= 88×88、互不重叠且严格位于安全区内（覆�
       assert.ok(rectInsideBox(item.rect, box), `[${name}] Feed ${item.id} 超出安全区`);
     }
 
-    const states = [
-      { label: 'select/tab0', phase: 'select', tab: 0, opts: {} },
-      { label: 'select/tab1-closed', phase: 'select', tab: 1, opts: { customColorOpen: false } },
-      { label: 'select/tab1-open', phase: 'select', tab: 1, opts: { customColorOpen: true } },
-      { label: 'select/tab3', phase: 'select', tab: 3, opts: {} },
-      { label: 'envelope', phase: 'envelope', tab: 0, opts: {} },
-      { label: 'tree', phase: 'tree', tab: 0, opts: {} },
-    ];
-    for (const grp of BLESSING_GROUPS) {
-      const pages = getGroupPageCount(grp.id);
-      for (let pg = 0; pg < pages; pg++) {
-        states.push({
-          label: `select/tab2-${grp.id}-p${pg}`,
-          phase: 'select',
-          tab: 2,
-          opts: { greetingGroup: grp.id, greetingPage: pg },
-        });
-      }
+    const states = [{phase:'tree'}, {phase:'envelope'}, {phase:'select'},
+      {phase:'select', nameOpen:true}, {phase:'select',customColorOpen:true}];
+    for (const g of BLESSING_GROUPS) for (let page=0; page<getGroupPageCount(g.id); page++) {
+      states.push({ phase:'select', blessingOpen:true, greetingGroup:g.id, greetingPage:page });
     }
-
     for (const st of states) {
-      const ly = computeDetailLayout(box, st.phase, st.tab, st.opts);
-      assert.ok(ly.hitRects.length >= 2, `[${name}] Detail(${st.label}) 应有可点击按钮`);
-      for (let i = 0; i < ly.hitRects.length; i++) {
-        const a = ly.hitRects[i];
-        assert.ok(a.rect.w >= MIN_HIT, `[${name}] Detail(${st.label}) ${a.id} 宽 < 88: ${a.rect.w}`);
-        assert.ok(a.rect.h >= MIN_HIT, `[${name}] Detail(${st.label}) ${a.id} 高 < 88: ${a.rect.h}`);
-        assert.ok(rectInsideBox(a.rect, box), `[${name}] Detail(${st.label}) ${a.id} 超出安全区`);
-        for (let j = i + 1; j < ly.hitRects.length; j++) {
-          const b = ly.hitRects[j];
-          assert.equal(
-            rectsOverlap(a.rect, b.rect),
-            false,
-            `[${name}] Detail(${st.label}) ${a.id} 与 ${b.id} 重叠`
-          );
+      const full = computeDetailLayout(box,st.phase,st);
+      const seen = new Set();
+      for (let offset=0; offset<=full.maxScroll+70; offset+=70) {
+        const ly = computeDetailLayout(box,st.phase,{ ...st, scroll:offset });
+        for (const h of ly.hitRects) seen.add(h.item.id+'-'+h.item.value);
+        assert.ok(ly.hitRects.length >= 2, `[${name}] Detail(${st.phase}) 应有可点击按钮`);
+        for (let i = 0; i < ly.hitRects.length; i++) {
+          const a = ly.hitRects[i];
+          assert.ok(a.rect.w >= MIN_HIT, `[${name}] Detail(${st.phase}) ${a.id} 宽 < 88: ${a.rect.w}`);
+          assert.ok(a.rect.h >= MIN_HIT, `[${name}] Detail(${st.phase}) ${a.id} 高 < 88: ${a.rect.h}`);
+          assert.ok(rectInsideBox(a.rect, box), `[${name}] Detail(${st.phase}) ${a.id} 超出安全区`);
+          for (let j = i + 1; j < ly.hitRects.length; j++) {
+            const b = ly.hitRects[j];
+            assert.equal(
+              rectsOverlap(a.rect, b.rect),
+              false,
+              `[${name}] Detail(${st.phase}) ${a.id} 与 ${b.id} 重叠`
+            );
+          }
         }
       }
+      assert.equal(seen.size, full.controls.length, '滚动后可访问所有按钮');
     }
   }
 });
@@ -963,4 +916,128 @@ test('零外链资源校验（除平台 SDK 与字体 OFL 许可外无 http/http
 
   walk(DOUYIN_DIR);
   assert.deepEqual(violations, [], `发现非允许外链文件: ${violations.join(', ')}`);
+});
+
+const PHONE = { left:0, top:0, right:780, bottom:1688 };
+const SIM = { left:60, top:216, right:692, bottom:1648 };
+
+test('三态画布共用安全区，重排后树占宽 94±3%、偏心 ≤1%，原像素合成', () => {
+  const model = buildTreeModel({ name:'夏宁', blessing:GREETINGS[0].full, font:'serif', palette:'rose', seed:'audit' });
+  for (const box of [PHONE, SIM, FALLBACK_BOX, TIGHT_BOX, WIDE_DETAIL_BOX, SIM_DETAIL_BOX, BROWSER_DETAIL_BOX]) {
+    const [form, env, tree] = ['select','envelope','tree'].map(phase=>computeDetailLayout(box,phase));
+    assert.deepEqual(form.area,env.area);
+    assert.deepEqual(form.area,tree.area);
+    const { x,y,w,h } = tree.area;
+    assert.equal(env.envelope.x + env.envelope.w/2, w/2);
+    assert.equal(form.panel.x + form.panel.w/2, w/2);
+    const canvas = createCanvas(390,844);
+    const ctx = canvas.getContext('2d');
+    const ly = showCard(ctx,createTestHostApp(canvas,box),model,tree.area);
+    assert.deepEqual([ly.width,ly.height],[w,h]);
+    const r = ly.treeBox;
+    assert.ok(Math.abs(r.width/w-.94) <= .03);
+    assert.ok(Math.abs((r.left+r.right)/2-w/2) <= .01*w);
+    const reference = createCanvas(1,1);
+    const expected = renderCardLayer(reference,model,w,h,1);
+    assert.equal(r.top,expected.treeBox.top);
+    assert.equal(r.bottom,expected.treeBox.bottom);
+    assert.deepEqual(ctx.getImageData(x,y,w,h).data,pixels(reference));
+    if (box===PHONE) {
+      assert.deepEqual(tree.area,{x:0,y:0,w:390,h:844});
+      assert.equal(env.envelope.y,323);
+    }
+    if (box===SIM) assert.deepEqual(tree.area,{x:30,y:108,w:316,h:716});
+  }
+});
+
+test('点字拼名字只接受白名单中的 1–3 位，枚举组合、校验分隔符与云档', () => {
+  assert.ok(NAME_CHARS.length>=16 && NAME_CHARS.length<=24);
+  assert.equal(NAMES.length,6);
+  const names = new Set();
+  const options = [...NAME_CHARS,SEPARATOR];
+  function walk(draft) {
+    if (validName(draft)) {
+      assert.ok(selectComposedName(draft));
+      names.add(getSelection().name.label);
+      assert.equal(getSelection().name.label,draft);
+    }
+    if (draft.length===3) {
+      for (const c of options) assert.equal(appendNameChar(draft,c),draft);
+      return;
+    }
+    for (const c of options) {
+      const next = appendNameChar(draft,c);
+      if (next!==draft) walk(next);
+    }
+  }
+  walk('');
+  assert.ok(names.size>=100);
+  assert.equal(names.size,8820);
+  for (const bad of ['', '小满小满','·满','星·','小··','a','额外字']) assert.equal(selectComposedName(bad),false);
+  const { tap, scene } = detailHost(PHONE);
+  tap('name');
+  for (let i=0; i<NAMES.length; i++) {
+    tap('quick',i);
+    assert.equal(getSelection().name.label,NAMES[i].label);
+  }
+  for (const c of '小满') tap('letter',c);
+  assert.equal(getSelection().name.label,'小满');
+  tap('nameAction','清空');
+  for (const c of '夏·宁冬') tap('letter',c);
+  tap('nameAction','完成');
+  const record = exportProgressSnapshot();
+  selectName(0);
+  restoreProgressSnapshot(record);
+  assert.equal(getSelection().name.label,'夏·宁');
+  assert.equal(generateCard().card.name,'夏·宁');
+  resetToSelect();
+  restoreProgressSnapshot({...record, generatedCount:cardState.generatedCount, nameId:'chars-非法'});
+  assert.equal(getSelection().name.label,NAMES[0].label);
+  scene.unmount();
+});
+
+test('单页滚动经过控件不误触，字段顺序与网页相同，封存、开合、重做保留选择', () => {
+  const { scene, pointer, tap, hit } = detailHost(PHONE);
+  const ly = scene.layout();
+  assert.deepEqual(Object.keys(ly.sections),['header','name','palette','font','blessing','generate']);
+  assert.equal(ly.controls.filter(r=>r.id==='palette').length,6);
+  assert.equal(ly.controls.filter(r=>r.id==='font').length,9);
+  assert.equal(ly.controls.filter(r=>r.id==='generate').length,1);
+  assert.equal(ly.maxScroll,264.8125);
+  const p = hit('font',1);
+  const before = cardState.fontIndex;
+  pointer('down',p);
+  pointer('move',{...p,y:p.y-780});
+  pointer('up',{...p,y:p.y-780});
+  assert.equal(scene.layout().scroll,ly.maxScroll);
+  assert.equal(before,cardState.fontIndex);
+  tap('font',2);
+  tap('inspire');
+  const sel = getSelection();
+  tap('generate');
+  assert.equal(cardState.phase,'envelope');
+  tap('open');
+  scene.update(OPEN_DURATION);
+  assert.equal(cardState.phase,'tree');
+  tap('close');
+  assert.equal(cardState.phase,'envelope');
+  tap('edit');
+  assert.equal(scene.layout().scroll,0);
+  assert.deepEqual(getSelection(),sel);
+  scene.unmount();
+});
+
+test('九种贺卡字体与三个英文搭档，随包 TTF 全集 ≤ 1 MB，所有可拼字和祝福无缺字', () => {
+  assert.deepEqual(CARD_FONTS.map(f=>f.id),['longcang','yozai','mashanzheng','wenkai','serif','sans','kuaile','zhimang','smiley']);
+  const files = fs.readdirSync(path.join(DOUYIN_DIR,'fonts')).filter(f=>f.endsWith('.ttf'));
+  assert.deepEqual(files.sort(),BUNDLED_FONTS.map(f=>path.basename(f.path)).sort());
+  assert.equal(files.length,12);
+  const bytes = files.reduce((n,f)=>n+fs.statSync(path.join(DOUYIN_DIR,'fonts',f)).size,0);
+  assert.ok(bytes<=1000000, String(bytes));
+  const chars = new Set([...NAME_CHARS,SEPARATOR,...NAMES.map(n=>n.label).join(''),
+    ...GREETINGS.filter(g=>g.lang==='zh').map(g=>g.full).join('')]);
+  for (const f of CARD_FONTS) {
+    const { chars:cmap } = readTtfTablesAndCmap(path.join(DOUYIN_DIR,f.path));
+    for (const c of chars) assert.ok(cmap.has(c.codePointAt(0)), f.id + ' 缺 ' + c);
+  }
 });
