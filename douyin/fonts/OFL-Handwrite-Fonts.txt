@@ -30,3 +30,24 @@ open-source SIL OFL 1.1 fonts (zero external network links, TTF only):
 
 Full SIL Open Font License 1.1 text is provided in OFL-NotoSansSC.txt
 in the same directory and applies equally to all Font Software listed above.
+
+Additional TrueType subsets from the web font catalog (SIL OFL 1.1,
+full license in OFL-NotoSansSC.txt). Modified internal names: Starlight.
+
+WenKai-Subset.ttf
+Copyright 2021-2026 LXGW, with Reserved Font Names '霞鹜', '霞鶩',
+'落霞孤鹜', '落霞孤鶩' and 'LXGW'.
+Copyright 2020 The Klee Project Authors
+
+NotoSerifSC-Subset.ttf and StarlightSans-Subset.ttf
+Copyright 2014-2021 Adobe, with Reserved Font Name 'Source'
+
+KuaiLe-Subset.ttf
+Copyright 2018 The ZCOOL KuaiLe Project Authors
+
+ZhiMang-Subset.ttf
+Copyright 2018 The Zhi Mang Xing Project Authors
+
+SmileySans-Subset.ttf
+Copyright (c) 2022--2024, atelierAnchor,
+with Reserved Font Names <Smiley> and <得意黑>.

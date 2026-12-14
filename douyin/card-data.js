@@ -9,9 +9,9 @@ import {
 } from './shared/palettes.js';
 import { hashStringTo4x32 } from './shared/prng.js';
 import { buildTreeModel } from './shared/tree-renderer.js';
-import { HANDWRITE_FONTS } from './fonts.js';
+import { CARD_FONTS } from './fonts.js';
 
-export { HANDWRITE_FONTS };
+export { HANDWRITE_FONTS, CARD_FONTS } from './fonts.js';
 export const MAX_BLESSING_CHARS = 16;
 
 // 保留六个可点色位，第六位用网页的定制色入口。旧云档仍按原来的颜色归类。
@@ -42,6 +42,30 @@ export const NAMES = [
   { id: 'wanfeng', label: '晚风', sub: '温柔相伴' },
   { id: 'zhiyou', label: '挚友', sub: '圣诞快乐' },
 ];
+
+// 点击字表只提交完整的名字。中点只可放在两个字之间，待补字时保留上次有效云档。
+export const NAME_CHARS = Array.from('小满阿星林溪晚风知意安晴雪明心乐宁川夏冬');
+export const SEPARATOR = '·';
+
+export function validName(value) {
+  if (typeof value !== 'string') return false;
+  const chars = Array.from(value);
+  return chars.length >= 1 && chars.length <= 3 &&
+    chars.every((c, i) => NAME_CHARS.includes(c) || (c === SEPARATOR && i === 1 && chars.length === 3));
+}
+
+export function appendNameChar(draft, char) {
+  if (draft.length >= 3 || (char === SEPARATOR && draft.length !== 1)) return draft;
+  return NAME_CHARS.includes(char) || char === SEPARATOR ? draft + char : draft;
+}
+
+export function selectComposedName(value) {
+  if (!validName(value)) return false;
+  const quick = NAMES.findIndex(n => n.label === value);
+  if (quick >= 0) selectName(quick);
+  else cardState.composedName = value;
+  return true;
+}
 
 // 5 个语气/语言分组（先选组、再选句，每页 4 句）：温柔 8 / 简洁 8 / 文艺 8 / 调皮 8 / 英文 10 = 42 句
 export const BLESSING_GROUPS = [
@@ -127,6 +151,9 @@ const defaultHsl = (function () {
 
 export const cardState = {
   nameIndex: 0,
+  composedName: '',
+  randomPalette: false,
+  randomFont: false,
   paletteIndex: 0,
   useCustomColor: false,
   customColorOpen: false,
@@ -137,8 +164,7 @@ export const cardState = {
   greetingIndex: 0,
   greetingGroup: GREETINGS[0].group,
   greetingPage: 0,
-  fontIndex: 0,
-  activeTab: 0, // 0: 名字, 1: 配色, 2: 祝福, 3: 字体
+  fontIndex: CARD_FONTS.findIndex(f => f.id === 'serif'),
   phase: 'select', // 'select' | 'envelope' | 'tree'
   opening: false,
   openProgress: 0,
@@ -172,10 +198,11 @@ export function getEffectivePalette() {
 }
 
 export function getSelection() {
-  const name = NAMES[cardState.nameIndex % NAMES.length];
+  const value = cardState.composedName;
+  const name = value ? { id: 'chars-' + value, label: value } : NAMES[cardState.nameIndex];
   const palette = getEffectivePalette();
   const greeting = GREETINGS[cardState.greetingIndex % GREETINGS.length];
-  const font = HANDWRITE_FONTS[cardState.fontIndex % HANDWRITE_FONTS.length];
+  const font = CARD_FONTS[cardState.fontIndex];
   const seed = deriveSeed(name.id, palette.id, greeting.id);
   return {
     name,
@@ -201,15 +228,18 @@ export function getCurrentTreeSpec() {
 }
 
 export function selectName(index) {
+  cardState.composedName = '';
   cardState.nameIndex = ((index % NAMES.length) + NAMES.length) % NAMES.length;
 }
 
 export function selectPalette(index) {
+  cardState.randomPalette = false;
   cardState.paletteIndex = ((index % PALETTES.length) + PALETTES.length) % PALETTES.length;
   cardState.useCustomColor = false;
 }
 
 export function setCustomColorHsl(h, s, l) {
+  cardState.randomPalette = false;
   cardState.customH = Math.round(wrapHue(h));
   cardState.customS = Math.round(clampNum(s, 0, 100));
   cardState.customL = Math.round(clampNum(l, 0, 100));
@@ -219,6 +249,7 @@ export function setCustomColorHsl(h, s, l) {
 }
 
 export function setCustomColorHex(rawHex) {
+  cardState.randomPalette = false;
   const norm = normalizeCustomHex(rawHex);
   if (!norm) {
     cardState.useCustomColor = false;
@@ -239,6 +270,7 @@ export function toggleCustomColorOpen(force) {
   const next = typeof force === 'boolean' ? force : !cardState.customColorOpen;
   cardState.customColorOpen = next;
   if (next) {
+    cardState.randomPalette = false;
     cardState.useCustomColor = true;
   }
 }
@@ -279,10 +311,12 @@ export function pickRandomGreeting(randomFn) {
 }
 
 export function selectFont(index) {
-  cardState.fontIndex = ((index % HANDWRITE_FONTS.length) + HANDWRITE_FONTS.length) % HANDWRITE_FONTS.length;
+  cardState.randomFont = false;
+  cardState.fontIndex = ((index % CARD_FONTS.length) + CARD_FONTS.length) % CARD_FONTS.length;
 }
 
 export function cyclePalette() {
+  cardState.randomPalette = false;
   if (cardState.useCustomColor) {
     cardState.useCustomColor = false;
   } else {
@@ -291,11 +325,9 @@ export function cyclePalette() {
   cardState.feedPulse = 1;
 }
 
-export function setActiveTab(tab) {
-  cardState.activeTab = Math.max(0, Math.min(3, tab | 0));
-}
-
 export function generateCard() {
+  if (cardState.randomPalette) selectPalette(Math.floor(Math.random() * presets.length));
+  if (cardState.randomFont) selectFont(Math.floor(Math.random() * CARD_FONTS.length));
   cardState.phase = 'envelope';
   cardState.opening = false;
   cardState.openProgress = 0;
@@ -328,7 +360,6 @@ export function advanceOpenAnimation(dt) {
 
 export function resetToSelect() {
   cardState.phase = 'select';
-  cardState.activeTab = 0;
   cardState.opening = false;
   cardState.openProgress = 0;
 }
@@ -348,13 +379,13 @@ export function regenerateCard(randomFn) {
     nextName = (prevName + 1) % NAMES.length;
   }
 
-  cardState.nameIndex = nextName;
+  selectName(nextName);
+  cardState.randomPalette = cardState.randomFont = false;
   cardState.paletteIndex = nextPalette;
   cardState.useCustomColor = false;
   cardState.customColorOpen = false;
   selectGreeting(nextGreeting);
   cardState.phase = 'select';
-  cardState.activeTab = 0;
   cardState.opening = false;
   cardState.openProgress = 0;
   return getSelection();
@@ -380,11 +411,16 @@ export function restoreProgressSnapshot(record) {
     cardState.generatedCount = record.generatedCount;
   }
   if (cardState.phase === 'select' && cardState.generatedCount === record.generatedCount) {
-    if (typeof record.nameId === 'string') cardState.nameIndex = findById(NAMES, record.nameId);
+    if (typeof record.nameId === 'string') {
+      if (!record.nameId.startsWith('chars-') || !selectComposedName(record.nameId.slice(6))) {
+        selectName(findById(NAMES, record.nameId));
+      }
+    }
     if (typeof record.paletteId === 'string') {
+      cardState.randomPalette = false;
       const id = legacyColors[record.paletteId] || record.paletteId;
       const customHex = parseCustomPaletteId(id);
-      if (customHex && !PALETTES.some(p => p.id === id)) {
+      if (customHex) {
         setCustomColorHex(customHex);
       } else {
         cardState.useCustomColor = false;
@@ -394,6 +430,6 @@ export function restoreProgressSnapshot(record) {
     if (typeof record.greetingId === 'string') {
       selectGreeting(findGreetingIndexById(record.greetingId));
     }
-    if (typeof record.fontId === 'string') cardState.fontIndex = findById(HANDWRITE_FONTS, record.fontId);
+    if (typeof record.fontId === 'string') selectFont(findById(CARD_FONTS, record.fontId));
   }
 }

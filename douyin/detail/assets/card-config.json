@@ -1,6 +1,5 @@
 {
-  "version": 1,
-  "detailTitle": "定制你的圣诞树贺卡",
-  "envelopeTitle": "圣诞树已藏进信封",
-  "envelopePrompt": "点一下信封，解开丝带拆出圣诞树"
+  "version": 2,
+  "envelopeTitle": "你收到一封藏着圣诞树的星光来信",
+  "envelopePrompt": "轻触信封，拆开属于你的圣诞树"
 }

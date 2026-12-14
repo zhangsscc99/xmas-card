@@ -1,6 +1,8 @@
 // 网页 DOM + SVG 原动画帧和姓名透明层，由 scripts/envelope-assets.mjs 导出。
 import { PALETTES, NAMES, HANDWRITE_FONTS } from './card-data.js';
 
+import { getFontStack } from './shared/fonts.js';
+
 const images = new Map();
 function imageFor(id) {
   if (!images.has(id)) {
@@ -34,9 +36,15 @@ export function showEnvelope(ctx, rect, selection, elapsed = 0, pressed = false)
   ctx.translate(rect.x + rect.w / 2, rect.y + rect.h / 2);
   ctx.scale(scale, scale);
   ctx.drawImage(sheet, frame % 3 * 422, Math.floor(frame / 3) * 418, 422, 418, -211, -249, 422, 418);
-  if (names.width) {
-    const col = HANDWRITE_FONTS.indexOf(selection.font);
-    const row = NAMES.indexOf(selection.name);
+  const col = HANDWRITE_FONTS.indexOf(selection.font);
+  const row = NAMES.indexOf(selection.name);
+  if (col === -1 || row === -1 || !names.width) {
+    ctx.font = '27px ' + getFontStack(selection.font.id);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff8fc';
+    ctx.fillText(selection.name.label, 0, 87, 170);
+  } else {
     ctx.drawImage(names, col * 422, row * 64, 422, 64, -211, 55, 422, 64);
   }
   ctx.restore();

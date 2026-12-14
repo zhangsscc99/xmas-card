@@ -3,7 +3,7 @@
 //   - Feed（scenes/feed.js）展示蝴蝶结丝带信封封面，详情页（scenes/detail.js）负责预设/定制色/42句分组祝福/手写字体/横排树
 //   - 生命周期只注册一个 dy.onLifecycleChange(fn) 入口
 //   - 首屏同步初始化取得 dy.deferFeedReady() 回调，首帧绘制且输入就绪后调用
-//   - 随包 TTF 字体（界面字体 + 3 款中文手写 + 3 款英文手写搭档）在 Ready 后经 dy.loadFont / FontFace 加载
+//   - 随包 TTF 字体（9 款中文含界面字体 + 3 款英文手写搭档）在 Ready 后经 dy.loadFont / FontFace 加载
 //   - 坐标统一走模板 pointer-coordinates.js；安全区按 dy.getSafeArea() / dy.onSafeAreaChange() 动态重排
 //   - 支持 dev-only URL 参数 ?scene=detail / #detail 直达详情页，不带参数时与容器行为一致
 
@@ -28,7 +28,7 @@ const MIN_HIT = 88;
 // 没有宿主快照时的保守留边（设计坐标，container.md「安全区」）
 // Feed 留出右侧互动列与底栏；浏览器直开 ?scene=detail 无宿主快照时居中对称排布
 const FALLBACK = { left: 56, top: 196, right: W * 0.8, bottom: H * 0.75 };
-const DETAIL_FALLBACK = { left: 48, top: 120, right: W - 48, bottom: H - 96 };
+
 
 // ---------------- 画布和坐标 ----------------
 const canvas = document.createElement('canvas');
@@ -56,14 +56,16 @@ let wanted = '';
 let box = layoutBox();
 let font = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 
+// 详情使用两个设计单位对应一个 CSS px，按实际视口布局，不先 contain 到 Feed 模板。
 function toDesign(x, y) {
+  if (wanted === 'detail') return { x: x * 2, y: y * 2 };
   return { x: (x * view.dpr - view.ox) / view.scale, y: (y * view.dpr - view.oy) / view.scale };
 }
 
 function pointerToDesign(e) {
   const point = pointerToCanvasUV(e, canvas);
   if (!point) return null;
-  return { x: (point.x * canvas.width - view.ox) / view.scale, y: (point.y * canvas.height - view.oy) / view.scale };
+  return toDesign(point.x * canvas.width / view.dpr, point.y * canvas.height / view.dpr);
 }
 
 function designRect(rect) {
@@ -77,15 +79,18 @@ function usable(rect) {
 }
 
 function layoutBox() {
-  if (!snapshot) return wanted === 'detail' ? DETAIL_FALLBACK : FALLBACK;
+  const detail = wanted === 'detail';
+  const right = detail ? 2 * window.innerWidth : W;
+  const bottom = detail ? 2 * window.innerHeight : H;
+  if (!snapshot) return detail ? { left: 0, top: 0, right, bottom } : FALLBACK;
   const safe = designRect(snapshot.safeArea);
   let candidates = [{
     left: Math.max(0, safe.left),
     top: Math.max(0, safe.top),
-    right: Math.min(W, safe.right),
-    bottom: Math.min(H, safe.bottom),
+    right: Math.min(right, safe.right),
+    bottom: Math.min(bottom, safe.bottom),
   }];
-  snapshot.avoidAreas.forEach(function (raw) {
+  (snapshot.avoidAreas || []).forEach(function (raw) {
     const avoid = designRect(raw);
     candidates = candidates
       .flatMap(function (r) {
@@ -139,6 +144,7 @@ const app = {
   get box() { return box; },
   invalidate: scheduleFrame,
   applyDesignTransform(target) {
+    if (wanted === 'detail') return target.setTransform(view.dpr / 2, 0, 0, view.dpr / 2, 0, 0);
     target.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
   },
   vibrate() {
@@ -295,6 +301,9 @@ function resize() {
   });
 });
 
+canvas.addEventListener('wheel', e => {
+  if (!paused && activeName === 'detail') active?.scrollBy?.(e.deltaY);
+});
 window.addEventListener('resize', resize);
 dy.onSafeAreaChange(function (next) {
   snapshot = next;
