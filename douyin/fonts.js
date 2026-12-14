@@ -4,6 +4,9 @@
 //   - 1 款界面无衬线 TTF：NotoSansSC-Subset.ttf（用于按钮/标签/HEX 清晰可读）
 //   - 优先调用 dy.loadFont(path)，浏览器直开/模拟器回退到 FontFace API，严格遵守 C2D-11 单名加引号规则。
 
+import { HANDWRITE_FONTS as cardFonts, isEnglishText } from './shared/fonts.js';
+export { isEnglishText };
+
 export const UI_FONT_SPEC = {
   id: 'ui_sans',
   family: 'XmasUiSans',
@@ -78,9 +81,14 @@ function quoteSingleFamily(name) {
   return clean ? JSON.stringify(clean) : '';
 }
 
-export function isEnglishText(text) {
-  const s = String(text || '').trim();
-  return /[A-Za-z]/.test(s) && !/[\u4e00-\u9fff\u3400-\u4dbf]/.test(s);
+// 共享模块按 family 生成字体栈。宿主可能为 TTF 分配不同的注册名。
+function bindCardFamilies() {
+  for (const face of cardFonts) {
+    const spec = getHandwriteFontById(face.id);
+    const en = getPartnerFontById(spec.partnerId);
+    face.family = registeredFamilies.get(spec.id) || spec.family;
+    face.enPartner.family = registeredFamilies.get(en.id) || en.family;
+  }
 }
 
 export function getHandwriteFontById(id) {
@@ -97,17 +105,13 @@ export function getPartnerFontById(partnerId) {
   return EN_PARTNER_FONTS[0];
 }
 
-export function getPartnerForFont(fontId) {
-  const spec = getHandwriteFontById(fontId);
-  return getPartnerFontById(spec.partnerId);
-}
-
 export function getRegisteredFontFamily(id) {
   return registeredFamilies.get(id) || null;
 }
 
 export function resetRegisteredFonts() {
   registeredFamilies.clear();
+  bindCardFamilies();
 }
 
 export function getUiFontStack() {
@@ -128,13 +132,6 @@ export function getHandwriteLatinStack(fontId) {
   const regEn = registeredFamilies.get(partner.id) || partner.family;
   const regZh = registeredFamilies.get(spec.id) || spec.family;
   return quoteSingleFamily(regEn) + ', ' + quoteSingleFamily(regZh) + ', ' + spec.fallback;
-}
-
-export function getBlessingFontStack(fontId, blessingText) {
-  if (isEnglishText(blessingText)) {
-    return getHandwriteLatinStack(fontId);
-  }
-  return getHandwriteFontStack(fontId);
 }
 
 async function loadSingleTtf(id, family, path, unicodeRange) {
@@ -162,6 +159,7 @@ async function loadSingleTtf(id, family, path, unicodeRange) {
 
   if (loadedFamily) {
     registeredFamilies.set(id, loadedFamily);
+    bindCardFamilies();
   }
   return loadedFamily;
 }

@@ -8,11 +8,11 @@ import {
   PALETTES,
   cardState,
   getSelection,
-  getCurrentTreeSpec,
   cyclePalette,
 } from '../card-data.js';
-import { inside, roundRect, drawStar4 } from '../ui-kit.js';
-import { drawNightSky, drawEnvelope } from '../tree-renderer.js';
+import { inside, roundRect } from '../ui-kit.js';
+import { showSky } from '../stage.js';
+import { showEnvelope } from '../envelope-frames.js';
 
 const TAP_SLOP = 22;
 const TAP_TIME = 750;
@@ -176,22 +176,8 @@ export function createScene() {
     render(ctx) {
       if (!app) return;
       const sel = getSelection();
-      const spec = getCurrentTreeSpec();
       const ly = layout();
-      const focalY = ly ? ly.envelope.y + ly.envelope.h * 0.45 : app.H * 0.44;
-
-      drawNightSky(
-        ctx,
-        app.canvas,
-        app.applyDesignTransform,
-        app.W,
-        app.H,
-        sel.palette,
-        spec.skyStars,
-        time,
-        focalY
-      );
-
+      showSky(ctx, app, sel.palette, time);
       if (!ly) return;
 
       const font = app.font;
@@ -207,14 +193,8 @@ export function createScene() {
 
       ctx.fillStyle = sel.palette.secondary;
       ctx.font = Math.round(28 * k) + 'px ' + font;
-      ctx.fillText('把发光圣诞树藏进信封里', cx, subTitleY, width);
+      ctx.fillText('点信封切换配色 · 进详情定制贺卡', cx, subTitleY, width);
       ctx.restore();
-
-      const topStarX = envelope.x + envelope.w / 2;
-      const topStarY = envelope.y - 26 + Math.sin(time * 2.2) * 5;
-      drawStar4(ctx, topStarX, topStarY, 13, sel.palette.secondary, 0.72 + 0.25 * Math.sin(time * 3));
-      drawStar4(ctx, topStarX - 58, envelope.y - 10, 7, '#ffffff', 0.55 + 0.3 * Math.cos(time * 2.6));
-      drawStar4(ctx, topStarX + 62, envelope.y - 12, 8, sel.palette.primary, 0.6 + 0.3 * Math.sin(time * 2.4 + 1));
 
       for (let i = 0; i < ripples.length; i++) {
         const rp = ripples[i];
@@ -236,12 +216,7 @@ export function createScene() {
       }
 
       const isPressed = Boolean(press && !press.moved);
-      drawEnvelope(ctx, font, envelope, sel, time, {
-        pressed: isPressed,
-        pulse: cardState.feedPulse,
-        caption: 'To: ' + sel.name.label,
-        subCaption: '点信封切换配色 · 进详情定制贺卡',
-      });
+      showEnvelope(ctx, envelope, sel, 0, isPressed);
 
       const pillW = Math.min(width, 384);
       const pillH = 44;
@@ -263,7 +238,7 @@ export function createScene() {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
       ctx.font = Math.max(24, Math.round(26 * k)) + 'px ' + font;
-      ctx.fillText('当前配色：' + sel.palette.label, cx + 10, badgeY, pillW - 56);
+      ctx.fillText('To: ' + sel.name.label + ' · ' + sel.palette.label, cx + 10, badgeY, pillW - 56);
       ctx.restore();
 
       const dotGap = 28;

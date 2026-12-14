@@ -1,0 +1,253 @@
+{
+  "steps": [
+    {
+      "id": "theme",
+      "name": "换色",
+      "scene": "feed",
+      "canvas_point": {
+        "x": 0.44,
+        "y": 0.43
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.18,
+          "y": 0.34,
+          "width": 0.52,
+          "height": 0.2,
+          "min_fraction": 0.025
+        }
+      }
+    },
+    {
+      "id": "recipient",
+      "name": "选择林溪",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.275,
+        "y": 0.496
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.14,
+          "width": 0.75,
+          "height": 0.77,
+          "min_fraction": 0.008
+        }
+      }
+    },
+    {
+      "id": "palette",
+      "name": "配色",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.379,
+        "y": 0.218
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.14,
+          "width": 0.75,
+          "height": 0.77,
+          "min_fraction": 0.008
+        }
+      }
+    },
+    {
+      "id": "custom",
+      "name": "展开定制色",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.48,
+        "y": 0.632
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.14,
+          "width": 0.75,
+          "height": 0.77,
+          "min_fraction": 0.008
+        }
+      }
+    },
+    {
+      "id": "hue",
+      "name": "调色",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.46,
+        "y": 0.55
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.14,
+          "width": 0.75,
+          "height": 0.77,
+          "min_fraction": 0.008
+        }
+      }
+    },
+    {
+      "id": "greetings",
+      "name": "切换祝福",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.585,
+        "y": 0.218
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.14,
+          "width": 0.75,
+          "height": 0.77,
+          "min_fraction": 0.008
+        }
+      }
+    },
+    {
+      "id": "english",
+      "name": "英文组",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.81,
+        "y": 0.332
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.14,
+          "width": 0.75,
+          "height": 0.77,
+          "min_fraction": 0.008
+        }
+      }
+    },
+    {
+      "id": "wish",
+      "name": "选择英文祝福",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.48,
+        "y": 0.405
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.14,
+          "width": 0.75,
+          "height": 0.77,
+          "min_fraction": 0.008
+        }
+      }
+    },
+    {
+      "id": "generate",
+      "name": "封存",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.27,
+        "y": 0.94
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.13,
+          "y": 0.21,
+          "width": 0.7,
+          "height": 0.63,
+          "min_fraction": 0.06
+        }
+      }
+    },
+    {
+      "id": "open",
+      "name": "拆信",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.48,
+        "y": 0.51
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.24,
+          "y": 0.4,
+          "width": 0.46,
+          "height": 0.21,
+          "min_fraction": 0.003
+        }
+      }
+    },
+    {
+      "id": "tree",
+      "name": "树态",
+      "scene": "detail",
+      "gesture": {
+        "type": "wait",
+        "duration_ms": 2100
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.15,
+          "y": 0.25,
+          "width": 0.7,
+          "height": 0.56,
+          "min_fraction": 0.03
+        }
+      }
+    },
+    {
+      "id": "close",
+      "name": "合上信封",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.48,
+        "y": 0.945
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.14,
+          "width": 0.75,
+          "height": 0.77,
+          "min_fraction": 0.008
+        }
+      }
+    }
+  ]
+}

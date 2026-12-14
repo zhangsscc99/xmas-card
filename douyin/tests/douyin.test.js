@@ -17,7 +17,6 @@ import {
   getGreetingsByGroup,
   getGroupPageCount,
   deriveSeed,
-  buildTreeSpec,
   selectName,
   selectPalette,
   setCustomColorHsl,
@@ -54,25 +53,57 @@ import {
   hexToRgb,
   relativeLuminance,
   contrastRatio,
-} from '../palettes.js';
+} from '../shared/palettes.js';
 import {
-  clampBlessing,
   splitBlessingLines,
-  boxesOverlap,
+  rectsOverlap as boxesOverlap,
   scanTreeTopContour,
   measureTreePixelsInBox,
-  computeTreeSceneLayout,
+  computeCardLayout,
   drawHorizontalTextOnCanvas,
-} from '../card-layout.js';
+} from '../shared/card-layout.js';
 import { rectsOverlap, rectInsideBox } from '../ui-kit.js';
-import { drawNightSky, drawChristmasTree, drawEnvelope } from '../tree-renderer.js';
+import { buildTreeModel, renderTreeCanvas } from '../shared/tree-renderer.js';
+import { showBackdrop, renderCardLayer, fitCard } from '../stage.js';
+import { showEnvelope, envelopeAssets } from '../envelope-frames.js';
+import { clampText } from '../../web/assets/url-state.js';
 import { createScene as createFeedScene, computeFeedLayout } from '../scenes/feed.js';
 import { createScene as createDetailScene, computeDetailLayout } from '../scenes/detail.js';
 import { resolveSceneForLifecycle } from '../url-entry.js';
-import { createMockCanvas } from './mock-canvas.js';
+import { createCanvas, GlobalFonts, Image } from '@napi-rs/canvas';
+import { createHash } from 'node:crypto';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DOUYIN_DIR = path.resolve(__dirname, '..');
+
+// 用真实光栅画布验证渐变、透明度、文字与图片合成。
+globalThis.document = { createElement: () => createCanvas(1, 1) };
+globalThis.window = { innerWidth: 390, innerHeight: 844, devicePixelRatio: 1, addEventListener() {} };
+globalThis.Image = class extends Image {
+  set src(file) { super.src = fs.readFileSync(path.join(DOUYIN_DIR, file)); }
+};
+for (const spec of [...HANDWRITE_FONTS, ...EN_PARTNER_FONTS, UI_FONT_SPEC]) {
+  GlobalFonts.registerFromPath(path.join(DOUYIN_DIR, spec.path), spec.family);
+}
+
+function pixels(canvas) {
+  return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+}
+
+function hash(canvas) {
+  return createHash('sha256').update(pixels(canvas)).digest('hex');
+}
+
+function stats(canvas) {
+  const data = pixels(canvas);
+  const colors = new Set();
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i+3]) count++;
+    colors.add((data[i] >> 4) * 256 + (data[i+1] >> 4) * 16 + (data[i+2] >> 4));
+  }
+  return { nonEmptyRatio: count / (canvas.width * canvas.height), uniqueQuantizedColors: colors.size };
+}
 
 const W = 720;
 const H = 1560;
@@ -118,47 +149,19 @@ function renderFullTreeScene({
   paletteId = PALETTES[0].id,
   greetingId = GREETINGS[0].id,
   fontId = HANDWRITE_FONTS[0].id,
-  box = FALLBACK_BOX,
-  blessingOverride = null,
-  nameOverride = null,
 }) {
-  const canvas = createMockCanvas(180, 390);
-  const ctx = canvas.getContext('2d');
-  const scale = Math.min(canvas.width / W, canvas.height / H);
-  const ox = (canvas.width - W * scale) / 2;
-  const oy = (canvas.height - H * scale) / 2;
-  const applyTransform = (target) => target.setTransform(scale, 0, 0, scale, ox, oy);
-
-  const spec = buildTreeSpec(nameId, paletteId, greetingId);
-  const layout = computeTreeSceneLayout({
-    W,
-    H,
-    box,
-    name: nameOverride !== null ? nameOverride : spec.name.label,
-    blessing: blessingOverride !== null ? blessingOverride : spec.greeting.full,
-    fontId,
-  });
-
-  drawNightSky(ctx, canvas, applyTransform, W, H, spec.palette, spec.skyStars, 1.25, H * 0.44);
-  drawChristmasTree(ctx, 'sans-serif', layout.treeLayout, spec, 1.25, { reveal: 1 });
-  drawHorizontalTextOnCanvas(ctx, layout, fontId, spec.palette);
-
-  return {
-    seed: spec.seed,
-    spec,
-    layout,
-    hash: canvas.getPixelHash(),
-    stats: canvas.getStats(),
-    canvas,
-  };
+  const name = NAMES.find(n => n.id === nameId).label;
+  const blessing = GREETINGS.find(g => g.id === greetingId).full;
+  const seed = String(deriveSeed(nameId, paletteId, greetingId));
+  const model = buildTreeModel({ name, blessing, palette: paletteId, font: fontId, seed });
+  const canvas = createCanvas(390, 844);
+  renderCardLayer(canvas, model, 390, 844, 1);
+  return { seed, hash: hash(canvas), stats: stats(canvas) };
 }
 
 function sampleAvgRgb(canvas, designX, designY, radiusPx) {
-  const scale = Math.min(canvas.width / W, canvas.height / H);
-  const ox = (canvas.width - W * scale) / 2;
-  const oy = (canvas.height - H * scale) / 2;
-  const cx = Math.round(designX * scale + ox);
-  const cy = Math.round(designY * scale + oy);
+  const cx = Math.round(designX);
+  const cy = Math.round(designY);
   const r = Math.max(1, radiusPx || 2);
   let sr = 0;
   let sg = 0;
@@ -272,17 +275,19 @@ test('42 句祝福语池子完整性（中 32 / 英 10 / 全部 <=16 字）& 随
   const uiCmap = cmapById.get(UI_FONT_SPEC.id);
   const runtimeFiles = [
     'card-data.js',
-    'card-layout.js',
+    'stage.js',
+    'envelope-frames.js',
     'fonts.js',
     'main.js',
-    'palettes.js',
-    'tree-renderer.js',
     'ui-kit.js',
     path.join('scenes', 'feed.js'),
     path.join('scenes', 'detail.js'),
     path.join('detail', 'assets', 'card-config.json'),
   ];
   const missingUi = new Set();
+  for (const g of GREETINGS) for (const ch of g.full) {
+    if (!uiCmap.has(ch.codePointAt(0)) && !/\s/.test(ch)) missingUi.add(ch);
+  }
   for (const rel of runtimeFiles) {
     const txt = fs.readFileSync(path.join(DOUYIN_DIR, rel), 'utf8');
     for (const m of txt.matchAll(/["']([^"'\n]*)["']/g)) {
@@ -325,15 +330,15 @@ test('竖排逻辑与列序参数已彻底删除（零残留代码 & 旧云档�
   );
   const runtimeFiles = [
     'card-data.js',
-    'card-layout.js',
+    'stage.js',
+    'envelope-frames.js',
     'fonts.js',
     'main.js',
-    'palettes.js',
-    'tree-renderer.js',
     'ui-kit.js',
     path.join('scenes', 'feed.js'),
     path.join('scenes', 'detail.js'),
   ];
+  runtimeFiles.push(...fs.readdirSync(path.join(DOUYIN_DIR, 'shared')).filter(name => name.endsWith('.js')).map(name => 'shared/' + name));
   const hits = [];
   for (const rel of runtimeFiles) {
     const content = fs.readFileSync(path.join(DOUYIN_DIR, rel), 'utf8');
@@ -358,7 +363,7 @@ test('竖排逻辑与列序参数已彻底删除（零残留代码 & 旧云档�
   });
   const sel = getSelection();
   assert.equal(sel.name.id, 'linxi');
-  assert.equal(sel.palette.id, 'aurora_cyan');
+  assert.equal(sel.palette.id, 'custom-4ceaea');
   assert.equal(sel.greeting.id, 'zh_concise_1');
   assert.equal(sel.font.id, 'yozai');
 });
@@ -366,8 +371,8 @@ test('竖排逻辑与列序参数已彻底删除（零残留代码 & 旧云档�
 test('横排文字包围盒内树像素 = 0（画布像素扫描断言）& 原比例居中大树 (>=92%) & 安全区零越界', () => {
   // 超长 40 字安全截断至 16 字
   const over40 = '星夜长明，愿你在2026漫长冬夜里被温暖与爱意温柔围绕，所念皆如愿，所行皆坦途！';
-  const clamped = clampBlessing(over40);
-  assert.equal(clamped.truncated, true);
+  const clamped = clampText(over40, MAX_BLESSING_CHARS);
+  assert.ok(clamped.length < over40.length);
   assert.equal(clamped.length, MAX_BLESSING_CHARS);
 
   // 英文断行不断单词
@@ -393,52 +398,34 @@ test('横排文字包围盒内树像素 = 0（画布像素扫描断言）& 原�
     for (const blessing of sampleBlessings) {
       for (const fontSpec of HANDWRITE_FONTS) {
         // 在高分辨率透明画布上仅渲染圣诞树，真实逐像素扫描树体轮廓与文字包围盒内树像素数
-        const treeCanvas = createMockCanvas(360, 780);
+        const treeCanvas = createCanvas(390, 844);
+        treeCanvas.getBoundingClientRect = () => ({ width: 390, height: 844 });
         const tCtx = treeCanvas.getContext('2d');
-        const scale = Math.min(treeCanvas.width / W, treeCanvas.height / H);
-        const ox = (treeCanvas.width - W * scale) / 2;
-        const oy = (treeCanvas.height - H * scale) / 2;
-
-        const spec = buildTreeSpec(NAMES[0].id, PALETTES[0].id, GREETINGS[0].id);
-        const preLayout = computeTreeSceneLayout({
-          W,
-          H,
-          box,
-          name: '小满',
-          blessing,
-          fontId: fontSpec.id,
-        });
-
-        tCtx.setTransform(scale, 0, 0, scale, ox, oy);
-        drawChristmasTree(tCtx, 'sans-serif', preLayout.treeLayout, spec, 1.25, { reveal: 1 });
-
-        const topContour = scanTreeTopContour(tCtx, W, H);
-        const ly = computeTreeSceneLayout({
-          W,
-          H,
-          box,
-          name: '小满',
-          blessing,
-          fontId: fontSpec.id,
-          treeTopContour: topContour,
-        });
+        const card = { name: '小满', blessing: clampText(blessing, MAX_BLESSING_CHARS),
+          font: fontSpec.id, seed: 'audit', palette: PALETTES[0].id };
+        const ly = renderTreeCanvas(treeCanvas, buildTreeModel(card));
+        const topContour = scanTreeTopContour(tCtx, 390, 844);
+        const { editBtn } = computeDetailLayout(box, 'tree');
+        const unit = Math.min(390/W, 844/H);
+        const safe = { left: box.left * unit, right: box.right * unit, top: box.top * unit };
+        const { x, y, scale } = fitCard(ly, safe, (editBtn.y - 8) * unit);
 
         // 1. 树占比 >= 92% 且严格居中（偏差 <= 1%）
         assert.equal(ly.orientation, 'horizontal');
         assert.ok(ly.treeWidthRatio >= 0.92, `[${label}] 树宽占比 ${ly.treeWidthRatio} < 0.92`);
         assert.ok(ly.treeCenterOffsetRatio <= 0.01, `[${label}] 树水平居中偏移过大: ${ly.treeCenterOffsetRatio}`);
-        assert.ok(ly.treeBox.bottom <= ly.editBtn.y, `[${label}] 树底压住底部按钮`);
-        assert.ok(ly.renderedBlessingLength <= MAX_BLESSING_CHARS);
+        assert.ok(y + ly.treeBox.bottom * scale <= editBtn.y * unit, `[${label}] 树底压住底部按钮`);
+        assert.ok(Array.from(card.blessing).length <= MAX_BLESSING_CHARS);
 
         // 2. 横排文字顺序：收件人在祝福语上方，且整体严格位于安全区内
         const recLine = ly.lines.find((l) => l.role === 'recipient');
         const blessLine0 = ly.lines.find((l) => l.role === 'blessing');
         assert.ok(recLine && blessLine0, '应同时存在收件人与祝福语横排行');
         assert.ok(recLine.y + recLine.height <= blessLine0.y + 0.5, '横排版式中收件人应在祝福语上方');
-        assert.ok(ly.textBox.left >= box.left, `[${label}] 文字越出安全区左边`);
-        assert.ok(ly.textBox.right <= box.right, `[${label}] 文字越出安全区右边`);
-        assert.ok(ly.textBox.top >= box.top + 24, `[${label}] 文字越出安全区顶边`);
-        assert.ok(ly.textBox.bottom <= ly.editBtn.y - 8, `[${label}] 文字压到底部按钮`);
+        assert.ok(x + ly.textBox.left * scale >= safe.left - 1e-6, `[${label}] 文字越出安全区左边`);
+        assert.ok(x + ly.textBox.right * scale <= safe.right + 1e-6, `[${label}] 文字越出安全区右边`);
+        assert.ok(y + ly.textBox.top * scale >= safe.top - 1e-6, `[${label}] 文字越出安全区顶边`);
+        assert.ok(y + ly.textBox.bottom * scale <= (editBtn.y - 8) * unit, `[${label}] 文字压到底部按钮`);
 
         // 3. 三大禁区零重叠
         assert.equal(boxesOverlap(ly.textBox, ly.forbiddenZones.topper), false, `[${label}] 文字遮挡树顶星`);
@@ -446,7 +433,7 @@ test('横排文字包围盒内树像素 = 0（画布像素扫描断言）& 原�
         assert.equal(boxesOverlap(ly.textBox, ly.forbiddenZones.giftBase), false, `[${label}] 文字遮挡底座礼盒`);
 
         // 4. 画布像素扫描核心硬断言：文字包围盒内树体像素数 === 0
-        const pixelAudit = measureTreePixelsInBox(tCtx, ly.textBox, W, H, topContour);
+        const pixelAudit = measureTreePixelsInBox(tCtx, ly.textBox, 390, 844, topContour);
         assert.equal(
           pixelAudit.luminousPixels,
           0,
@@ -458,8 +445,8 @@ test('横排文字包围盒内树像素 = 0（画布像素扫描断言）& 原�
           `[${label}/${fontSpec.id}/${blessing}] 文字包围盒内树非空像素不为 0: ${pixelAudit.nonEmptyPixels}`
         );
         assert.ok(
-          pixelAudit.minClearanceGapDesign !== null && pixelAudit.minClearanceGapDesign > 0,
-          `[${label}] 文字底边与树顶轮廓净距应 > 0，实测 ${pixelAudit.minClearanceGapDesign}`
+          pixelAudit.minClearanceGapCss !== null && pixelAudit.minClearanceGapCss > 0,
+          `[${label}] 文字底边与树顶轮廓净距应 > 0，实测 ${pixelAudit.minClearanceGapCss}`
         );
       }
     }
@@ -507,14 +494,8 @@ test('英文祝福语必须命中 dy.loadFont 加载的英文手写搭档字体�
     for (const fontSpec of HANDWRITE_FONTS) {
       const expectedEnFamily = expectedByFont[fontSpec.id];
       for (const eg of enGreetings.slice(0, 3)) {
-        const ly = computeTreeSceneLayout({
-          W,
-          H,
-          box: FALLBACK_BOX,
-          name: '小满',
-          blessing: eg.full,
-          fontId: fontSpec.id,
-        });
+        const card = { name: '小满', blessing: eg.full, font: fontSpec.id };
+        const ly = computeCardLayout({ width: 390, height: 844, card });
         assert.equal(ly.blessingIsEnglish, true);
 
         const drawnCalls = [];
@@ -536,7 +517,7 @@ test('英文祝福语必须命中 dy.loadFont 加载的英文手写搭档字体�
             drawnCalls.push({ text: String(text), font: this.font });
           },
         };
-        drawHorizontalTextOnCanvas(spyCtx, ly, fontSpec.id, PALETTES[0]);
+        drawHorizontalTextOnCanvas(spyCtx, ly, card, PALETTES[0]);
 
         const blessDraw = drawnCalls.find((c) => eg.full.includes(c.text) && c.text.length >= 4);
         assert.ok(blessDraw, `应绘制英文祝福语 "${eg.full}"`);
@@ -608,7 +589,7 @@ test('定制颜色内联三段式（开→调色→关保色→再开保色）�
   setActiveTab(1);
   cardState.customColorOpen = false;
 
-  const canvas = createMockCanvas(180, 390);
+  const canvas = createCanvas(390, 844);
   const app = createTestHostApp(canvas, FALLBACK_BOX);
   const detailScene = createDetailScene();
   detailScene.mount(app);
@@ -675,7 +656,7 @@ test('定制色派生规则、深色夜空层次与横排逐字对比度 >= 4.5:
 
   for (const pal of testPalettes) {
     assert.ok(pal);
-    const skyMidRgb = hexToRgb(pal.sky[2]);
+    const skyMidRgb = hexToRgb(pal.bgMid);
     assert.ok(relativeLuminance(skyMidRgb) <= 0.016, `${pal.id} 夜空底色过亮`);
 
     const lumCore = relativeLuminance(pal.coreDark);
@@ -692,25 +673,17 @@ test('定制色派生规则、深色夜空层次与横排逐字对比度 >= 4.5:
     assert.ok(contrastRatio(uiRgb, skyMidRgb) >= 4.5);
 
     // 真实渲染夜空 + 圣诞树（无遮罩），逐段采样横排文字底色对比度 >= 4.5:1
-    const canvas = createMockCanvas(180, 390);
+    const canvas = createCanvas(390, 844);
     const ctx = canvas.getContext('2d');
-    const scale = Math.min(canvas.width / W, canvas.height / H);
-    const ox = (canvas.width - W * scale) / 2;
-    const oy = (canvas.height - H * scale) / 2;
-    const applyTransform = (target) => target.setTransform(scale, 0, 0, scale, ox, oy);
-    const spec = buildTreeSpec(NAMES[0].id, pal.id, GREETINGS[3].id);
-    const layout = computeTreeSceneLayout({
-      W,
-      H,
-      box: FALLBACK_BOX,
-      name: spec.name.label,
-      blessing: spec.greeting.full,
-      fontId: HANDWRITE_FONTS[0].id,
-    });
-
-    drawNightSky(ctx, canvas, applyTransform, W, H, pal, spec.skyStars, 1.25, H * 0.44);
-    drawChristmasTree(ctx, 'sans-serif', layout.treeLayout, spec, 1.25, { reveal: 1 });
-
+    const model = buildTreeModel({name:'小满', blessing:GREETINGS[3].full,
+      palette:pal.id, font:HANDWRITE_FONTS[0].id, seed:'contrast'});
+    showBackdrop(ctx, canvas, pal);
+    const layer = createCanvas(390, 844);
+    layer.getBoundingClientRect = () => ({ width: 390, height: 844 });
+    const layout = renderTreeCanvas(layer, model);
+    ctx.drawImage(layer, 0, 0);
+    canvas.data = pixels(canvas);
+    assert.ok(layout.glyphCells.length > 0);
     let minGlyphCR = Infinity;
     for (const cell of layout.glyphCells) {
       const fgRgb = cell.role === 'recipient' ? mainRgb : blessRgb;
@@ -727,7 +700,7 @@ test('42 句分组点选交互（切组/翻页/点选/随机一句）覆盖全�
   setActiveTab(2);
   selectGreeting(0);
 
-  const canvas = createMockCanvas(180, 390);
+  const canvas = createCanvas(390, 844);
   const app = createTestHostApp(canvas, FALLBACK_BOX);
   const detailScene = createDetailScene();
   detailScene.mount(app);
@@ -782,29 +755,20 @@ test('42 句分组点选交互（切组/翻页/点选/随机一句）覆盖全�
   detailScene.unmount();
 });
 
-test('蝴蝶结丝带信封随配色变化、参与开封动画及状态机复位断言（含合上信封）', () => {
+test('蝴蝶结丝带信封随配色变化、参与开封动画及状态机复位断言（含合上信封）', async () => {
   const envRect = { x: 140, y: 520, w: 440, h: 286 };
-  const renderEnv = (paletteId, openProgress) => {
-    const c = createMockCanvas(180, 390);
-    const ctx = c.getContext('2d');
-    const scale = Math.min(c.width / W, c.height / H);
-    const ox = (c.width - W * scale) / 2;
-    const oy = (c.height - H * scale) / 2;
-    const applyTransform = (target) => target.setTransform(scale, 0, 0, scale, ox, oy);
-    const spec = buildTreeSpec(NAMES[0].id, paletteId, GREETINGS[0].id);
-    drawNightSky(ctx, c, applyTransform, W, H, spec.palette, spec.skyStars, 1.0, H * 0.44);
-    drawEnvelope(ctx, 'sans-serif', envRect, {
-      name: spec.name,
-      palette: spec.palette,
-      font: HANDWRITE_FONTS[0],
-    }, 1.0, { openProgress });
-    return c.getPixelHash();
+  const renderEnv = async (palette, openProgress) => {
+    const c = createCanvas(W,H);
+    const selection = { name: NAMES[0], palette, font: HANDWRITE_FONTS[0] };
+    await Promise.all(envelopeAssets(selection).map(img => img.decode()));
+    showEnvelope(c.getContext('2d'), envRect, selection, openProgress);
+    assert.ok(stats(c).nonEmptyRatio > 0.05);
+    return hash(c);
   };
-
-  const closedPink = renderEnv(PALETTES[0].id, 0);
-  const closedCyan = renderEnv(PALETTES[1].id, 0);
-  const untyingPink = renderEnv(PALETTES[0].id, 0.25);
-  const openingPink = renderEnv(PALETTES[0].id, 0.60);
+  const closedPink = await renderEnv(PALETTES[0], 0);
+  const closedCyan = await renderEnv(PALETTES[1], 0);
+  const untyingPink = await renderEnv(PALETTES[0], 0.25);
+  const openingPink = await renderEnv(PALETTES[0], 0.60);
   assert.notEqual(closedPink, closedCyan);
   assert.equal(new Set([closedPink, untyingPink, openingPink]).size, 3);
 
@@ -815,7 +779,7 @@ test('蝴蝶结丝带信封随配色变化、参与开封动画及状态机复�
   selectFont(1); // 悠哉手写 + Kalam
   const spec = generateCard();
   assert.equal(cardState.phase, 'envelope');
-  assert.equal(spec.seed, deriveSeed(NAMES[2].id, 'custom-28d8a2', GREETINGS[3].id));
+  assert.equal(spec.card.seed, String(deriveSeed(NAMES[2].id, 'custom-28d8a2', GREETINGS[3].id)));
 
   assert.equal(startOpenEnvelope(), true);
   advanceOpenAnimation(0.35);
@@ -857,14 +821,14 @@ test('Feed 模式（仅独立单击）与 Detail 三阶段画布均非空且交�
   selectFont(0);
   resetToSelect();
 
-  const feedCanvas = createMockCanvas(180, 390);
+  const feedCanvas = createCanvas(390, 844);
   const feedApp = createTestHostApp(feedCanvas, FALLBACK_BOX);
   const feedScene = createFeedScene();
   feedScene.mount(feedApp);
   feedScene.update(0.016);
   feedScene.render(feedCanvas.getContext('2d'));
-  const feedStats = feedCanvas.getStats();
-  const feedHashBefore = feedCanvas.getPixelHash();
+  const feedStats = stats(feedCanvas);
+  const feedHashBefore = hash(feedCanvas);
   assert.ok(feedStats.nonEmptyRatio > 0.15);
   assert.ok(feedStats.uniqueQuantizedColors >= 6);
 
@@ -882,14 +846,14 @@ test('Feed 模式（仅独立单击）与 Detail 三阶段画布均非空且交�
   feedScene.onPointer('pointerup', envCenter, { pointerId: 2, clientX: 202, clientY: 401, timeStamp: 350 });
   assert.equal(cardState.paletteIndex, (palBefore + 1) % PALETTES.length);
   feedScene.render(feedCanvas.getContext('2d'));
-  assert.notEqual(feedCanvas.getPixelHash(), feedHashBefore);
+  assert.notEqual(hash(feedCanvas), feedHashBefore);
   feedScene.unmount();
 
   // Detail 三阶段画面均非空且互异
   const detailScene = createDetailScene();
   const phaseHashes = {};
   for (const phase of ['select', 'envelope', 'tree']) {
-    const c = createMockCanvas(180, 390);
+    const c = createCanvas(390, 844);
     const app = createTestHostApp(c, FALLBACK_BOX);
     cardState.phase = phase;
     cardState.opening = false;
@@ -897,8 +861,8 @@ test('Feed 模式（仅独立单击）与 Detail 三阶段画布均非空且交�
     detailScene.mount(app);
     detailScene.update(0.016);
     detailScene.render(c.getContext('2d'));
-    assert.ok(c.getStats().nonEmptyRatio > 0.15);
-    phaseHashes[phase] = c.getPixelHash();
+    assert.ok(stats(c).nonEmptyRatio > 0.15);
+    phaseHashes[phase] = hash(c);
     detailScene.unmount();
   }
   assert.equal(new Set(Object.values(phaseHashes)).size, 3);
