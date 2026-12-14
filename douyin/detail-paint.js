@@ -280,7 +280,7 @@ export function paintForm(ctx, ly, sel, ui, font) {
   }
 }
 
-export function paintNavigation(ctx, ly, sel, font, config) {
+export function paintNavigation(ctx, ly, sel, font, config, ui = {}) {
   const text = lettering(ctx, font);
   const { cx, envelope, area } = ly;
   if (envelope) {
@@ -298,7 +298,23 @@ export function paintNavigation(ctx, ly, sel, font, config) {
     const hint = y + envelope.h + 37;
     orb(ctx, cx - Math.min(97, cx - 8), hint, sel.palette.uiAccent, sel.palette.uiAccent, 7);
     text(config.envelopePrompt, cx + 8, hint, 13, muted, 'center', area.w - 36);
-  } else {
+    for (const r of ly.controls) {
+      if (r.id === 'open') continue;
+      box(ctx, r, 'rgba(15,11,24,.56)', border, 22);
+      const x = r.x + r.w / 2 - 32,
+        yPos = r.y + 22;
+      path(ctx, [x + 2, yPos - 4, x - 2, yPos, x + 2, yPos + 4], main);
+      text('重新制作', x + 42, yPos, 13, main, 'center', r.w - 36);
+    }
+    return;
+  }
+
+  const chromeAlpha = ui.chromeAlpha ?? (ly.cleanMode ? 0 : 1);
+  const cleanAlpha = 1 - chromeAlpha;
+
+  if (chromeAlpha > 0.005) {
+    ctx.save();
+    ctx.globalAlpha = chromeAlpha;
     const partner = sel.font.partnerId;
     const en = sel.greeting.lang === 'en' || state.fontIndex < 3;
     const caption = sel.palette.name + ' · ' + sel.font.name +
@@ -307,21 +323,52 @@ export function paintNavigation(ctx, ly, sel, font, config) {
     const offset = Math.min(cx - 6, ctx.measureText(caption).width / 2 + 12);
     drawStar4(ctx, cx - offset, area.h - 124, 3, subtle, 1);
     drawStar4(ctx, cx + offset, area.h - 124, 3, subtle, 1);
-  }
-  for (const r of ly.controls) {
-    if (r.id === 'open') continue;
-    box(ctx, r, 'rgba(15,11,24,.56)', border, 22);
-    const x = r.x + r.w / 2 - 32,
-      y = r.y + 22;
-    if (r.id === 'edit') path(ctx, [x + 2, y - 4, x - 2, y, x + 2, y + 4], main);
-    else {
-      path(
-        ctx,
-        [x - 6, y - 4, x + 6, y - 4, x + 6, y + 4, x - 6, y + 4, x - 6, y - 4, x, y, x + 6, y - 4],
-        main,
-        1.2,
-      );
+
+    const shareHint = ui.shareHint || ly.shareHint;
+    if (shareHint) {
+      text(shareHint.text, shareHint.cx, shareHint.cy, 11.5, subtle, 'center', shareHint.w);
     }
-    text(r.id === 'edit' ? '重新制作' : '合上信封', x + 42, y, 13, main, 'center', r.w - 36);
+
+    const controls = ui.chromeControls || ly.controls;
+    for (const r of controls) {
+      if (r.id === 'save') {
+        box(ctx, r, sel.palette.uiAccentSoft, sel.palette.uiAccent, 23);
+        const mx = r.x + r.w / 2,
+          my = r.y + r.h / 2;
+        const ix = mx - 46;
+        path(ctx, [ix, my - 6, ix, my + 2], main, 1.5);
+        path(ctx, [ix - 4, my - 1, ix, my + 3, ix + 4, my - 1], main, 1.5);
+        path(ctx, [ix - 6, my + 4, ix - 6, my + 6.5, ix + 6, my + 6.5, ix + 6, my + 4], main, 1.4);
+        text('保存贺卡图', mx + 10, my, 14, main, 'center', r.w - 40, font, 500);
+        continue;
+      }
+      box(ctx, r, 'rgba(15,11,24,.56)', border, 22);
+      const x = r.x + r.w / 2 - 32,
+        y = r.y + 22;
+      if (r.id === 'edit') path(ctx, [x + 2, y - 4, x - 2, y, x + 2, y + 4], main);
+      else {
+        path(
+          ctx,
+          [x - 6, y - 4, x + 6, y - 4, x + 6, y + 4, x - 6, y + 4, x - 6, y - 4, x, y, x + 6, y - 4],
+          main,
+          1.2,
+        );
+      }
+      text(r.id === 'edit' ? '重新制作' : '合上信封', x + 42, y, 13, main, 'center', r.w - 36);
+    }
+    ctx.restore();
+  }
+
+  if (cleanAlpha > 0.005 && ly.cleanHint) {
+    ctx.save();
+    ctx.globalAlpha = cleanAlpha;
+    const h = ly.cleanHint;
+    text(h.text, h.cx, h.cy, 11.5, muted, 'center', h.w);
+    const halfText = ctx.measureText(h.text).width / 2;
+    if (halfText + 14 < h.w / 2) {
+      drawStar4(ctx, h.cx - halfText - 10, h.cy, 2.8, subtle, 1);
+      drawStar4(ctx, h.cx + halfText + 10, h.cy, 2.8, subtle, 1);
+    }
+    ctx.restore();
   }
 }

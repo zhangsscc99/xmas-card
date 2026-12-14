@@ -37,10 +37,38 @@ export function computeDetailLayout(box, phase, opts = {}) {
   if (phase !== 'select') {
     const pad = Math.min(16, w * 0.04);
     const btnW = Math.min(104, cx - pad - 2);
-    result.editBtn = control('edit', pad, 12, btnW, 44);
     if (phase === 'tree') {
-      result.closeEnvBtn = control('close', w - pad - btnW, 12, btnW, 44);
+      const cleanMode = Boolean(opts.cleanMode);
+      result.cleanMode = cleanMode;
+      const hintY = h - 42;
+      result.cleanHint = {
+        text: '截屏保存到相册 · 右上角可分享给好友',
+        x: pad,
+        y: hintY - 12,
+        w: w - pad * 2,
+        h: 24,
+        cx,
+        cy: hintY,
+      };
+      if (!cleanMode) {
+        result.editBtn = control('edit', pad, 12, btnW, 44);
+        result.closeEnvBtn = control('close', w - pad - btnW, 12, btnW, 44);
+        const saveW = Math.min(200, w - pad * 2);
+        const saveH = 46;
+        result.saveBtn = control('save', cx - saveW / 2, h - 98, saveW, saveH);
+        const shareY = h - 24;
+        result.shareHint = {
+          text: '右上角 ··· 可把作品分享给好友',
+          x: pad,
+          y: shareY - 11,
+          w: w - pad * 2,
+          h: 22,
+          cx,
+          cy: shareY,
+        };
+      }
     } else {
+      result.editBtn = control('edit', pad, 12, btnW, 44);
       const ew = Math.min(326, w - Math.min(44, w * 0.12), ((h - 195) * 326) / 242);
       const eh = (ew * 242) / 326;
       result.envelope = control('open', cx - ew / 2, h / 2 + 22 - eh / 2, ew, eh);
