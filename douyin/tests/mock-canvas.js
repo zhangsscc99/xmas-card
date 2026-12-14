@@ -296,9 +296,40 @@ export function createMockCanvas(width, height) {
         }
       }
     },
+    measureText(str) {
+      const m = String(state.font || '').match(/(\d+(?:\.\d+)?)px/);
+      const fs = m ? parseFloat(m[1]) : 24;
+      let w = 0;
+      for (const ch of Array.from(String(str || ''))) {
+        w += /[\u4e00-\u9fff\u3400-\u4dbf\uff00-\uffef\u3000-\u303f]/.test(ch)
+          ? fs * 1.0
+          : /\s/.test(ch)
+            ? fs * 0.34
+            : fs * 0.56;
+      }
+      return { width: w };
+    },
+    getImageData(sx, sy, sw, sh) {
+      const out = new Uint8ClampedArray(sw * sh * 4);
+      for (let y = 0; y < sh; y++) {
+        const srcY = sy + y;
+        if (srcY < 0 || srcY >= height) continue;
+        for (let x = 0; x < sw; x++) {
+          const srcX = sx + x;
+          if (srcX < 0 || srcX >= width) continue;
+          const si = (srcY * width + srcX) * 4;
+          const di = (y * sw + x) * 4;
+          out[di] = buf[si];
+          out[di + 1] = buf[si + 1];
+          out[di + 2] = buf[si + 2];
+          out[di + 3] = buf[si + 3];
+        }
+      }
+      return { width: sw, height: sh, data: out };
+    },
   };
 
-  return {
+  const canvasObj = {
     width,
     height,
     data: buf,
@@ -326,4 +357,6 @@ export function createMockCanvas(width, height) {
       };
     },
   };
+  ctx.canvas = canvasObj;
+  return canvasObj;
 }

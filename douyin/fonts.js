@@ -1,8 +1,8 @@
 // 抖音小站版随包手写字体目录与加载器（纯 TTF 子集，零 woff2、零外链）：
 //   - 3 款中文手写 TTF：龙藏手写（LongCang）、悠哉手写（Yozai）、马善政楷书（MaShanZheng）
-//   - 2 款英文手写搭档 TTF：Caveat（配龙藏/悠哉）、Sacramento（配马善政楷书）
+//   - 3 款英文手写搭档 TTF：Caveat（配龙藏）、Kalam（配悠哉）、Sacramento（配马善政楷书）
 //   - 1 款界面无衬线 TTF：NotoSansSC-Subset.ttf（用于按钮/标签/HEX 清晰可读）
-//   - 按随包规范优先调用 dy.loadFont(path)，在浏览器/模拟器回退到 FontFace API，严格遵守 C2D-11 单名加引号规则。
+//   - 优先调用 dy.loadFont(path)，浏览器直开/模拟器回退到 FontFace API，严格遵守 C2D-11 单名加引号规则。
 
 export const UI_FONT_SPEC = {
   id: 'ui_sans',
@@ -17,6 +17,13 @@ export const EN_PARTNER_FONTS = [
     name: 'Caveat',
     family: 'XmasCaveat',
     path: 'fonts/Caveat-Latin.ttf',
+    unicodeRange: 'U+0020-007E, U+00B7',
+  },
+  {
+    id: 'kalam',
+    name: 'Kalam',
+    family: 'XmasKalam',
+    path: 'fonts/Kalam-Latin.ttf',
     unicodeRange: 'U+0020-007E, U+00B7',
   },
   {
@@ -43,10 +50,10 @@ export const HANDWRITE_FONTS = [
     id: 'yozai',
     name: '悠哉手写',
     tag: '清秀硬笔',
-    enName: 'Yozai + Caveat',
+    enName: 'Yozai + Kalam',
     family: 'XmasYozai',
     path: 'fonts/Yozai-Subset.ttf',
-    partnerId: 'caveat',
+    partnerId: 'kalam',
     fallback: '"Kaiti SC", "STKaiti", Georgia, serif',
   },
   {
@@ -71,6 +78,11 @@ function quoteSingleFamily(name) {
   return clean ? JSON.stringify(clean) : '';
 }
 
+export function isEnglishText(text) {
+  const s = String(text || '').trim();
+  return /[A-Za-z]/.test(s) && !/[\u4e00-\u9fff\u3400-\u4dbf]/.test(s);
+}
+
 export function getHandwriteFontById(id) {
   for (let i = 0; i < HANDWRITE_FONTS.length; i++) {
     if (HANDWRITE_FONTS[i].id === id) return HANDWRITE_FONTS[i];
@@ -83,6 +95,19 @@ export function getPartnerFontById(partnerId) {
     if (EN_PARTNER_FONTS[i].id === partnerId) return EN_PARTNER_FONTS[i];
   }
   return EN_PARTNER_FONTS[0];
+}
+
+export function getPartnerForFont(fontId) {
+  const spec = getHandwriteFontById(fontId);
+  return getPartnerFontById(spec.partnerId);
+}
+
+export function getRegisteredFontFamily(id) {
+  return registeredFamilies.get(id) || null;
+}
+
+export function resetRegisteredFonts() {
+  registeredFamilies.clear();
 }
 
 export function getUiFontStack() {
@@ -103,6 +128,13 @@ export function getHandwriteLatinStack(fontId) {
   const regEn = registeredFamilies.get(partner.id) || partner.family;
   const regZh = registeredFamilies.get(spec.id) || spec.family;
   return quoteSingleFamily(regEn) + ', ' + quoteSingleFamily(regZh) + ', ' + spec.fallback;
+}
+
+export function getBlessingFontStack(fontId, blessingText) {
+  if (isEnglishText(blessingText)) {
+    return getHandwriteLatinStack(fontId);
+  }
+  return getHandwriteFontStack(fontId);
 }
 
 async function loadSingleTtf(id, family, path, unicodeRange) {

@@ -1,9 +1,9 @@
 /// <reference path="./.dy/dy.d.ts" />
 // 随机圣诞树贺卡：抖音小站双场景 Canvas 2D 入口
-//   - Feed（scenes/feed.js）展示蝴蝶结丝带信封封面，详情页（scenes/detail.js）负责预设/定制色/手写字体/竖排树
+//   - Feed（scenes/feed.js）展示蝴蝶结丝带信封封面，详情页（scenes/detail.js）负责预设/定制色/42句分组祝福/手写字体/横排树
 //   - 生命周期只注册一个 dy.onLifecycleChange(fn) 入口
 //   - 首屏同步初始化取得 dy.deferFeedReady() 回调，首帧绘制且输入就绪后调用
-//   - 随包 TTF 字体（界面字体 + 3 款中文手写 + 2 款英文手写搭档）在 Ready 后经 dy.loadFont / FontFace 加载
+//   - 随包 TTF 字体（界面字体 + 3 款中文手写 + 3 款英文手写搭档）在 Ready 后经 dy.loadFont / FontFace 加载
 //   - 坐标统一走模板 pointer-coordinates.js；安全区按 dy.getSafeArea() / dy.onSafeAreaChange() 动态重排
 //   - 支持 dev-only URL 参数 ?scene=detail / #detail 直达详情页，不带参数时与容器行为一致
 
@@ -26,7 +26,9 @@ const W = 720;
 const H = 1560;
 const MIN_HIT = 88;
 // 没有宿主快照时的保守留边（设计坐标，container.md「安全区」）
+// Feed 留出右侧互动列与底栏；浏览器直开 ?scene=detail 无宿主快照时居中对称排布
 const FALLBACK = { left: 56, top: 196, right: W * 0.8, bottom: H * 0.75 };
+const DETAIL_FALLBACK = { left: 48, top: 120, right: W - 48, bottom: H - 96 };
 
 // ---------------- 画布和坐标 ----------------
 const canvas = document.createElement('canvas');
@@ -50,6 +52,7 @@ function applyCanvasSize() {
 applyCanvasSize();
 const ctx = canvas.getContext('2d');
 let snapshot = dy.getSafeArea();
+let wanted = '';
 let box = layoutBox();
 let font = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 
@@ -74,7 +77,7 @@ function usable(rect) {
 }
 
 function layoutBox() {
-  if (!snapshot) return FALLBACK;
+  if (!snapshot) return wanted === 'detail' ? DETAIL_FALLBACK : FALLBACK;
   const safe = designRect(snapshot.safeArea);
   let candidates = [{
     left: Math.max(0, safe.left),
@@ -154,7 +157,6 @@ function loadDetailModule() {
 const loaded = { feed: createFeedScene };
 let active = null;
 let activeName = '';
-let wanted = '';
 let switching = null;
 let loadFailed = false;
 let readyCalled = false;
@@ -219,6 +221,11 @@ function switchScene(name) {
     scheduleFrame();
   }
   wanted = name;
+  const nextBox = layoutBox();
+  if (nextBox !== box) {
+    box = nextBox;
+    if (active && typeof active.onLayout === 'function') active.onLayout(false);
+  }
   if (switching || name === activeName || loadFailed) return;
   if (loaded[name]) {
     if (active) active.unmount();

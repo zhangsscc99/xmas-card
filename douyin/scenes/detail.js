@@ -1,17 +1,22 @@
 // 详情页场景（独立文件，由分包入口 detailEntry 按需加载）：
 // 完整闭环：
 //   ① 名字（6 预设）→ ② 配色（6 预设 + 画布内联「定制颜色」H/S/L 滑条与 HEX 显示，无弹层）
-//   → ③ 祝福（6 预设，上限 16 字）→ ④ 字体与竖排列序（3 款手写中英搭档 + 右→左默认/左→右切换）
-//   → 封存进蝴蝶结丝带信封 → 点信封解丝带开封动画 → 原比例居中大树 + 左侧竖排手写文案
-//   → 修改预设 / 切换列序 / 再生成一棵
+//   → ③ 祝福（42 句中英混合预设：先选 5 组语气/语言，再在组内按每页 4 句点选，含随机一句）
+//   → ④ 字体（3 款手写中英搭档：龙藏+Caveat / 悠哉+Kalam / 马善政+Sacramento）
+//   → 封存进蝴蝶结丝带信封 → 点信封解丝带开封动画 → 顶部横排手写信笺头 + 原比例居中大树（零压树像素）
+//   → 修改预设 / 合上信封 / 再生成一棵
 // 禁止自由文本输入与自绘键盘；无业务弹窗/Toast/二级面板/底栏；全部按钮 >= 88×88 且严格在 app.box 安全区内。
 
 import {
   NAMES,
   PALETTES,
   GREETINGS,
+  BLESSING_GROUPS,
+  GREETING_PAGE_SIZE,
   HANDWRITE_FONTS,
   cardState,
+  getGreetingsByGroup,
+  getGroupPageCount,
   getCustomHex,
   getSelection,
   getCurrentTreeSpec,
@@ -20,29 +25,29 @@ import {
   setCustomColorHsl,
   toggleCustomColorOpen,
   selectGreeting,
+  selectGreetingGroup,
+  nextGreetingPage,
+  prevGreetingPage,
+  pickRandomGreeting,
   selectFont,
-  setColumnOrder,
-  toggleColumnOrder,
   setActiveTab,
   generateCard,
+  closeEnvelope,
   startOpenEnvelope,
   advanceOpenAnimation,
   resetToSelect,
   regenerateCard,
 } from '../card-data.js';
 import { hslToRgb, rgbToHex, hexToRgb, contrastRatio } from '../palettes.js';
-import { getHandwriteFontStack } from '../fonts.js';
+import { getHandwriteFontStack, getHandwriteLatinStack } from '../fonts.js';
 import {
-  COLUMN_ORDERS,
   computeTreeSceneLayout,
-  drawTextReadabilityScrim,
-  drawVerticalTextOnCanvas,
-} from '../vertical-layout.js';
+  drawHorizontalTextOnCanvas,
+} from '../card-layout.js';
 import {
   roundRect,
   inside,
   drawPillButton,
-  drawMultilineText,
   drawStar4,
 } from '../ui-kit.js';
 import { drawNightSky, drawEnvelope, drawChristmasTree } from '../tree-renderer.js';
@@ -88,10 +93,12 @@ function sliderTrackRect(rowRect) {
   };
 }
 
-// 纯函数布局计算：确保所有状态与标签页下的按钮/滑条均 >= 88×88、互不重叠且严格在 box 内
+// 纯函数布局计算：确保所有状态、标签页、分组与分页下的按钮/滑条均 >= 88×88、互不重叠且严格在 box 内
 export function computeDetailLayout(box, phase, activeTab, opts) {
   const options = opts || {};
   const customColorOpen = Boolean(options.customColorOpen);
+  const greetingGroup = options.greetingGroup || cardState.greetingGroup || BLESSING_GROUPS[0].id;
+  const greetingPageRaw = options.greetingPage !== undefined ? options.greetingPage : cardState.greetingPage;
   const bw = box.right - box.left;
   const bh = box.bottom - box.top;
   const cx = (box.left + box.right) / 2;
@@ -101,13 +108,13 @@ export function computeDetailLayout(box, phase, activeTab, opts) {
     const titleY = box.top + 22;
     const summaryRect = {
       x: box.left,
-      y: box.top + 48,
+      y: box.top + 46,
       w: bw,
-      h: 44,
+      h: 42,
     };
 
     // 4 个步骤标签页（① 名字 / ② 配色 / ③ 祝福 / ④ 字体），单宽在 TIGHT_BOX(488) 下 116px >= 88
-    const tabY = summaryRect.y + summaryRect.h + 10;
+    const tabY = summaryRect.y + summaryRect.h + 8;
     const tabH = 88;
     const tabGap = 8;
     const tabW = (bw - tabGap * 3) / 4;
@@ -137,16 +144,18 @@ export function computeDetailLayout(box, phase, activeTab, opts) {
       hitRects.push({ id: generateBtn.id, rect: generateBtn });
     }
 
-    const contentTop = tabY + tabH + 12;
-    const contentBottom = ctaY - 12;
+    const contentTop = tabY + tabH + 10;
+    const contentBottom = ctaY - 10;
     const availH = Math.max(280, contentBottom - contentTop);
 
     const cardOptions = [];
     let customColorBtn = null;
     let sliders = null;
+    let groupButtons = null;
+    let greetingItems = null;
+    let greetingPager = null;
+    let greetingPageInfo = null;
     let fontOptions = null;
-    let orderOptions = null;
-    let orderLabelY = null;
     let hintY = null;
 
     if (activeTab === 1) {
@@ -239,15 +248,96 @@ export function computeDetailLayout(box, phase, activeTab, opts) {
           hitRects.push({ id: sliders[i].id, rect: sliders[i] });
         }
       }
-    } else if (activeTab === 3) {
-      // ④ 字体与竖排列序：3 款手写中英搭档大卡 + 2 枚列序切换按钮（右→左 默认 / 左→右）
-      const fontGap = 12;
-      const orderBtnH = 88;
-      const orderLabelBand = 38;
-      const fontH = Math.min(132, Math.max(88, Math.floor((availH - orderBtnH - orderLabelBand - fontGap * 2 - 14) / 3)));
-      const usedH = fontH * 3 + fontGap * 2 + orderLabelBand + orderBtnH;
+    } else if (activeTab === 2) {
+      // ③ 祝福（42 句中英混合分组点选）：
+      //   顶部 5 个语气/语言分组按钮（温柔 / 简洁 / 文艺 / 调皮 / 英文，单宽 >= 92px，高 88px）
+      //   中部 4 张全宽横排祝福卡（1 列 × 4 行，每张高 >= 88px，完整单行展示 16 字不换行截断）
+      //   底部分页操作行（上一页 / 随机一句 / 下一页，各 >= 156×88px）
+      const groupH = 88;
+      const groupGap = 6;
+      const groupW = (bw - groupGap * (BLESSING_GROUPS.length - 1)) / BLESSING_GROUPS.length;
+      const pagerH = 88;
+      const sectionGap = 8;
+      const rowGap = 8;
+
+      const listAvailH = availH - groupH - pagerH - sectionGap * 2;
+      const cardH = Math.min(122, Math.max(88, Math.floor((listAvailH - rowGap * (GREETING_PAGE_SIZE - 1)) / GREETING_PAGE_SIZE)));
+      const listTotalH = cardH * GREETING_PAGE_SIZE + rowGap * (GREETING_PAGE_SIZE - 1);
+      const usedH = groupH + sectionGap + listTotalH + sectionGap + pagerH;
       const extraH = Math.max(0, availH - usedH);
-      const startY = contentTop + Math.floor(extraH * 0.22);
+      const startY = contentTop + Math.floor(extraH * 0.25);
+
+      groupButtons = [];
+      for (let i = 0; i < BLESSING_GROUPS.length; i++) {
+        const grp = BLESSING_GROUPS[i];
+        const count = getGreetingsByGroup(grp.id).length;
+        const rect = {
+          id: 'grp-' + grp.id,
+          groupId: grp.id,
+          label: grp.label,
+          count,
+          x: box.left + i * (groupW + groupGap),
+          y: startY,
+          w: groupW,
+          h: groupH,
+        };
+        groupButtons.push(rect);
+        hitRects.push({ id: rect.id, rect });
+      }
+
+      const groupEntries = getGreetingsByGroup(greetingGroup);
+      const pageCount = Math.max(1, getGroupPageCount(greetingGroup));
+      const safePage = ((greetingPageRaw % pageCount) + pageCount) % pageCount;
+      const sliceStart = safePage * GREETING_PAGE_SIZE;
+      const visibleEntries = groupEntries.slice(sliceStart, sliceStart + GREETING_PAGE_SIZE);
+
+      const listTop = startY + groupH + sectionGap;
+      greetingItems = [];
+      for (let i = 0; i < visibleEntries.length; i++) {
+        const entry = visibleEntries[i];
+        const rect = {
+          id: 'greet-' + i,
+          slot: i,
+          globalIndex: entry.globalIndex,
+          item: entry.item,
+          x: box.left,
+          y: listTop + i * (cardH + rowGap),
+          w: bw,
+          h: cardH,
+        };
+        greetingItems.push(rect);
+        hitRects.push({ id: rect.id, rect });
+      }
+
+      const pagerY = listTop + listTotalH + sectionGap;
+      const pagerGap = 10;
+      const pagerW = (bw - pagerGap * 2) / 3;
+      const prevBtn = { id: 'btn-greet-prev', x: box.left, y: pagerY, w: pagerW, h: pagerH };
+      const randBtn = { id: 'btn-greet-rand', x: box.left + pagerW + pagerGap, y: pagerY, w: pagerW, h: pagerH };
+      const nextPageBtn = { id: 'btn-greet-next', x: box.left + (pagerW + pagerGap) * 2, y: pagerY, w: pagerW, h: pagerH };
+      greetingPager = { prevBtn, randBtn, nextBtn: nextPageBtn };
+      hitRects.push({ id: prevBtn.id, rect: prevBtn });
+      hitRects.push({ id: randBtn.id, rect: randBtn });
+      hitRects.push({ id: nextPageBtn.id, rect: nextPageBtn });
+
+      greetingPageInfo = {
+        groupId: greetingGroup,
+        page: safePage,
+        pageCount,
+        groupTotal: groupEntries.length,
+        poolTotal: GREETINGS.length,
+      };
+
+      if (extraH >= 48) {
+        hintY = Math.min(ctaY - 22, pagerY + pagerH + Math.floor((ctaY - (pagerY + pagerH)) * 0.5));
+      }
+    } else if (activeTab === 3) {
+      // ④ 字体：3 款手写中英搭档大卡（中英文实时手写预览）
+      const fontGap = 14;
+      const fontH = Math.min(168, Math.max(108, Math.floor((availH - fontGap * 2) / 3)));
+      const usedH = fontH * 3 + fontGap * 2;
+      const extraH = Math.max(0, availH - usedH);
+      const startY = contentTop + Math.floor(extraH * 0.25);
 
       fontOptions = [];
       for (let i = 0; i < HANDWRITE_FONTS.length; i++) {
@@ -263,19 +353,11 @@ export function computeDetailLayout(box, phase, activeTab, opts) {
         hitRects.push({ id: rect.id, rect });
       }
 
-      const afterFontsY = startY + fontH * 3 + fontGap * 2;
-      orderLabelY = afterFontsY + 24;
-      const orderY = afterFontsY + orderLabelBand + 6;
-      const orderGap = 14;
-      const orderW = (bw - orderGap) / 2;
-      orderOptions = [
-        { id: 'order-rtl', order: 'rtl', label: COLUMN_ORDERS[0].label, x: box.left, y: orderY, w: orderW, h: orderBtnH },
-        { id: 'order-ltr', order: 'ltr', label: COLUMN_ORDERS[1].label, x: box.left + orderW + orderGap, y: orderY, w: orderW, h: orderBtnH },
-      ];
-      hitRects.push({ id: orderOptions[0].id, rect: orderOptions[0] });
-      hitRects.push({ id: orderOptions[1].id, rect: orderOptions[1] });
+      if (extraH >= 48) {
+        hintY = Math.min(ctaY - 22, startY + usedH + Math.floor((ctaY - (startY + usedH)) * 0.5));
+      }
     } else {
-      // ① 名字 / ③ 祝福：2 列 × 3 行（6 个大卡片）
+      // ① 名字：2 列 × 3 行（6 个大卡片）
       const colGap = 14;
       const rowGap = 14;
       const cardW = (bw - colGap) / 2;
@@ -318,9 +400,11 @@ export function computeDetailLayout(box, phase, activeTab, opts) {
       options: cardOptions,
       customColorBtn,
       sliders,
+      groupButtons,
+      greetingItems,
+      greetingPager,
+      greetingPageInfo,
       fontOptions,
-      orderLabelY,
-      orderOptions,
       hintY,
       generateBtn,
       nextBtn,
@@ -372,7 +456,7 @@ export function computeDetailLayout(box, phase, activeTab, opts) {
     };
   }
 
-  // phase === 'tree'：原比例居中大树 + 树左侧安全区内竖排手写文案 + 底部 3 颗操作按钮
+  // phase === 'tree'：顶部横排手写信笺头 + 原比例居中发光大树（零压树像素）+ 底部 3 颗操作按钮
   const sel = getSelection();
   const treeScene = computeTreeSceneLayout({
     W: options.W || 720,
@@ -380,7 +464,7 @@ export function computeDetailLayout(box, phase, activeTab, opts) {
     box,
     name: options.name !== undefined ? options.name : sel.name.label,
     blessing: options.blessing !== undefined ? options.blessing : sel.greeting.full,
-    order: options.order !== undefined ? options.order : sel.columnOrder,
+    fontId: options.fontId !== undefined ? options.fontId : sel.font.id,
   });
 
   return {
@@ -393,7 +477,7 @@ export function computeDetailLayout(box, phase, activeTab, opts) {
     treeScene,
     treeBounds: treeScene.treeTouchRect,
     editBtn: treeScene.editBtn,
-    orderBtn: treeScene.orderBtn,
+    closeEnvBtn: treeScene.closeEnvBtn,
     regenBtn: treeScene.regenBtn,
     hitRects: treeScene.hitRects,
   };
@@ -427,11 +511,13 @@ export function createScene() {
     const sel = getSelection();
     return computeDetailLayout(app.box, cardState.phase, cardState.activeTab, {
       customColorOpen: cardState.customColorOpen,
+      greetingGroup: cardState.greetingGroup,
+      greetingPage: cardState.greetingPage,
       W: app.W,
       H: app.H,
       name: sel.name.label,
       blessing: sel.greeting.full,
-      order: sel.columnOrder,
+      fontId: sel.font.id,
     });
   }
 
@@ -458,7 +544,6 @@ export function createScene() {
     roundRect(ctx, slider.x, slider.y, slider.w, slider.h, 18);
     ctx.stroke();
 
-    // 左侧标签
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
@@ -487,7 +572,6 @@ export function createScene() {
     roundRect(ctx, track.x, track.y, track.w, track.h, 10);
     ctx.stroke();
 
-    // 滑块圆柄
     let ratio = 0;
     let valText = '';
     if (slider.channel === 'h') {
@@ -514,7 +598,6 @@ export function createScene() {
     ctx.lineWidth = 3.2;
     ctx.stroke();
 
-    // 右侧数值
     ctx.textAlign = 'right';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
     ctx.font = '600 22px ' + font;
@@ -624,6 +707,56 @@ export function createScene() {
             }
           }
 
+          if (cardState.activeTab === 2) {
+            if (ly.groupButtons) {
+              for (let i = 0; i < ly.groupButtons.length; i++) {
+                if (inside(p, ly.groupButtons[i])) {
+                  pressedId = ly.groupButtons[i].id;
+                  selectGreetingGroup(ly.groupButtons[i].groupId);
+                  app.vibrate();
+                  app.invalidate();
+                  return;
+                }
+              }
+            }
+            if (ly.greetingItems) {
+              for (let i = 0; i < ly.greetingItems.length; i++) {
+                if (inside(p, ly.greetingItems[i])) {
+                  pressedId = ly.greetingItems[i].id;
+                  selectGreeting(ly.greetingItems[i].globalIndex);
+                  app.store.syncSelection();
+                  app.vibrate();
+                  app.invalidate();
+                  return;
+                }
+              }
+            }
+            if (ly.greetingPager) {
+              if (inside(p, ly.greetingPager.prevBtn)) {
+                pressedId = ly.greetingPager.prevBtn.id;
+                prevGreetingPage();
+                app.vibrate();
+                app.invalidate();
+                return;
+              }
+              if (inside(p, ly.greetingPager.randBtn)) {
+                pressedId = ly.greetingPager.randBtn.id;
+                pickRandomGreeting();
+                app.store.syncSelection();
+                app.vibrate();
+                app.invalidate();
+                return;
+              }
+              if (inside(p, ly.greetingPager.nextBtn)) {
+                pressedId = ly.greetingPager.nextBtn.id;
+                nextGreetingPage();
+                app.vibrate();
+                app.invalidate();
+                return;
+              }
+            }
+          }
+
           if (cardState.activeTab === 3 && ly.fontOptions) {
             for (let i = 0; i < ly.fontOptions.length; i++) {
               if (inside(p, ly.fontOptions[i])) {
@@ -637,25 +770,11 @@ export function createScene() {
             }
           }
 
-          if (cardState.activeTab === 3 && ly.orderOptions) {
-            for (let i = 0; i < ly.orderOptions.length; i++) {
-              if (inside(p, ly.orderOptions[i])) {
-                pressedId = ly.orderOptions[i].id;
-                setColumnOrder(ly.orderOptions[i].order);
-                app.store.syncSelection();
-                app.vibrate();
-                app.invalidate();
-                return;
-              }
-            }
-          }
-
           for (let i = 0; i < ly.options.length; i++) {
             if (inside(p, ly.options[i])) {
               pressedId = ly.options[i].id;
               if (cardState.activeTab === 0) selectName(i);
               else if (cardState.activeTab === 1) selectPalette(i);
-              else selectGreeting(i);
               app.store.syncSelection();
               app.vibrate();
               app.invalidate();
@@ -709,10 +828,9 @@ export function createScene() {
           app.invalidate();
           return;
         }
-        if (inside(p, ly.orderBtn)) {
-          pressedId = ly.orderBtn.id;
-          toggleColumnOrder();
-          app.store.syncSelection();
+        if (inside(p, ly.closeEnvBtn)) {
+          pressedId = ly.closeEnvBtn.id;
+          closeEnvelope();
           app.vibrate();
           app.invalidate();
           return;
@@ -823,8 +941,7 @@ export function createScene() {
         ctx.textBaseline = 'middle';
         ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
         ctx.font = '22px ' + font;
-        const orderTag = sel.columnOrder === 'ltr' ? '左→右' : '右→左';
-        const summary = 'To:' + sel.name.label + ' · ' + pal.label + ' · ' + sel.font.name + ' · ' + orderTag;
+        const summary = 'To:' + sel.name.label + ' · ' + pal.label + ' · ' + sel.font.name;
         ctx.fillText(summary, sr.x + sr.w / 2 + 10, sr.y + sr.h / 2, sr.w - 44);
         ctx.restore();
 
@@ -845,8 +962,103 @@ export function createScene() {
         }
 
         // 标签页主体内容
-        if (cardState.activeTab === 3 && ly.fontOptions) {
-          // ④ 字体与竖排列序
+        if (cardState.activeTab === 2 && ly.groupButtons && ly.greetingItems) {
+          // ③ 祝福（42 句分组点选）
+          for (let i = 0; i < ly.groupButtons.length; i++) {
+            const gb = ly.groupButtons[i];
+            const active = gb.groupId === ly.greetingPageInfo.groupId;
+            const pad = pressedId === gb.id ? 2 : 0;
+            ctx.save();
+            ctx.fillStyle = active ? 'rgba(' + pal.auraRgb + ', 0.30)' : 'rgba(255, 255, 255, 0.08)';
+            roundRect(ctx, gb.x + pad, gb.y + pad, gb.w - pad * 2, gb.h - pad * 2, 16);
+            ctx.fill();
+            ctx.strokeStyle = active ? pal.primary : 'rgba(255, 255, 255, 0.18)';
+            ctx.lineWidth = active ? 2.8 : 1.4;
+            roundRect(ctx, gb.x + pad, gb.y + pad, gb.w - pad * 2, gb.h - pad * 2, 16);
+            ctx.stroke();
+
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = active ? '#ffffff' : 'rgba(255, 255, 255, 0.82)';
+            ctx.font = (active ? '600 ' : '') + '24px ' + font;
+            ctx.fillText(gb.label, gb.x + gb.w / 2, gb.y + gb.h * 0.38, gb.w - 10);
+
+            ctx.fillStyle = active ? pal.secondary : 'rgba(255, 255, 255, 0.56)';
+            ctx.font = '18px ' + font;
+            ctx.fillText(gb.count + '句', gb.x + gb.w / 2, gb.y + gb.h * 0.72, gb.w - 10);
+            ctx.restore();
+          }
+
+          const enHwStack = getHandwriteLatinStack(sel.font.id);
+          for (let i = 0; i < ly.greetingItems.length; i++) {
+            const gi = ly.greetingItems[i];
+            const isSelected = gi.globalIndex === cardState.greetingIndex;
+            const pad = pressedId === gi.id ? 3 : 0;
+            const rx = gi.x + pad;
+            const ry = gi.y + pad;
+            const rw = gi.w - pad * 2;
+            const rh = gi.h - pad * 2;
+
+            ctx.save();
+            if (isSelected) {
+              ctx.fillStyle = 'rgba(' + pal.auraRgb + ', 0.18)';
+              roundRect(ctx, rx - 3, ry - 3, rw + 6, rh + 6, 20);
+              ctx.fill();
+            }
+            ctx.fillStyle = isSelected ? 'rgba(' + pal.auraRgb + ', 0.26)' : 'rgba(255, 255, 255, 0.08)';
+            roundRect(ctx, rx, ry, rw, rh, 18);
+            ctx.fill();
+            ctx.strokeStyle = isSelected ? pal.primary : 'rgba(255, 255, 255, 0.18)';
+            ctx.lineWidth = isSelected ? 3.0 : 1.5;
+            roundRect(ctx, rx, ry, rw, rh, 18);
+            ctx.stroke();
+
+            const isEn = gi.item.lang === 'en';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.90)';
+            ctx.font = (isEn ? '36px ' + enHwStack : '28px ' + font);
+            ctx.fillText(gi.item.full, rx + rw / 2, ry + rh / 2, rw - 44);
+
+            if (isSelected) {
+              drawStar4(ctx, rx + rw - 20, ry + 20, 7, pal.accent, 0.95);
+            }
+            ctx.restore();
+          }
+
+          // 分页与随机一句控制行
+          const pg = ly.greetingPager;
+          const info = ly.greetingPageInfo;
+          drawPillButton(ctx, font, pg.prevBtn, '上一页', {
+            radius: 20,
+            pressed: pressedId === pg.prevBtn.id,
+            fill: 'rgba(255, 255, 255, 0.09)',
+            stroke: 'rgba(255, 255, 255, 0.22)',
+            lineWidth: 1.8,
+            textColor: '#ffffff',
+            fontSize: 24,
+          });
+          drawPillButton(ctx, font, pg.randBtn, '随机一句', {
+            radius: 20,
+            pressed: pressedId === pg.randBtn.id,
+            fill: 'rgba(' + pal.auraRgb + ', 0.22)',
+            stroke: pal.primary,
+            lineWidth: 2.2,
+            textColor: '#ffffff',
+            fontSize: 24,
+            bold: true,
+          });
+          drawPillButton(ctx, font, pg.nextBtn, '下一页 ' + (info.page + 1) + '/' + info.pageCount, {
+            radius: 20,
+            pressed: pressedId === pg.nextBtn.id,
+            fill: 'rgba(255, 255, 255, 0.09)',
+            stroke: 'rgba(255, 255, 255, 0.22)',
+            lineWidth: 1.8,
+            textColor: '#ffffff',
+            fontSize: 23,
+          });
+        } else if (cardState.activeTab === 3 && ly.fontOptions) {
+          // ④ 字体：3 款手写中英搭档（中英文实时预览）
           for (let i = 0; i < ly.fontOptions.length; i++) {
             const rect = ly.fontOptions[i];
             const item = HANDWRITE_FONTS[i];
@@ -867,61 +1079,39 @@ export function createScene() {
             ctx.stroke();
 
             const hwStack = getHandwriteFontStack(item.id);
+            const enStack = getHandwriteLatinStack(item.id);
+
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             ctx.fillStyle = '#ffffff';
-            ctx.font = '32px ' + hwStack;
-            ctx.fillText(item.name, rx + 22, ry + rh * 0.34, rw * 0.50);
+            ctx.font = '34px ' + hwStack;
+            ctx.fillText(item.name, rx + 22, ry + rh * 0.34, rw * 0.40);
 
-            ctx.fillStyle = isSelected ? pal.secondary : 'rgba(255, 255, 255, 0.62)';
+            ctx.fillStyle = isSelected ? pal.secondary : 'rgba(255, 255, 255, 0.66)';
             ctx.font = '20px ' + font;
-            ctx.fillText(item.tag + ' · ' + item.enName, rx + 22, ry + rh * 0.72, rw - 44);
+            ctx.fillText(item.tag + ' · ' + item.enName.split(' + ')[1], rx + 22, ry + rh * 0.72, rw * 0.40);
 
             ctx.textAlign = 'right';
             ctx.fillStyle = pal.textMain || '#ffffff';
-            ctx.font = '28px ' + hwStack;
-            ctx.fillText('To ' + sel.name.label + '  圣诞快乐', rx + rw - 24, ry + rh * 0.34, rw * 0.48);
+            ctx.font = '29px ' + hwStack;
+            ctx.fillText('To ' + sel.name.label + '  圣诞快乐', rx + rw - 22, ry + rh * 0.34, rw * 0.46);
+
+            ctx.fillStyle = pal.secondary;
+            ctx.font = '31px ' + enStack;
+            ctx.fillText('Merry Christmas!', rx + rw - 22, ry + rh * 0.72, rw * 0.46);
 
             if (isSelected) {
               drawStar4(ctx, rx + rw - 18, ry + 18, 7, pal.accent, 0.95);
             }
             ctx.restore();
           }
-
-          if (ly.orderLabelY) {
-            ctx.save();
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
-            ctx.font = '22px ' + font;
-            ctx.fillText('左侧竖排列序（To 名字与祝福语排布方向）', ly.cx, ly.orderLabelY, ly.bw);
-            ctx.restore();
-          }
-
-          if (ly.orderOptions) {
-            for (let i = 0; i < ly.orderOptions.length; i++) {
-              const btn = ly.orderOptions[i];
-              const active = sel.columnOrder === btn.order;
-              drawPillButton(ctx, font, btn, btn.label, {
-                radius: 20,
-                pressed: pressedId === btn.id,
-                fill: active ? 'rgba(' + pal.auraRgb + ', 0.28)' : 'rgba(255, 255, 255, 0.08)',
-                stroke: active ? pal.primary : 'rgba(255, 255, 255, 0.20)',
-                lineWidth: active ? 2.8 : 1.5,
-                textColor: active ? '#ffffff' : 'rgba(255, 255, 255, 0.78)',
-                fontSize: 26,
-                bold: active,
-              });
-            }
-          }
         } else {
-          // ① 名字 / ② 配色 / ③ 祝福 卡片网格
+          // ① 名字 / ② 配色 卡片网格
           for (let i = 0; i < ly.options.length; i++) {
             const rect = ly.options[i];
             const isSelected =
               (cardState.activeTab === 0 && i === cardState.nameIndex) ||
-              (cardState.activeTab === 1 && !cardState.useCustomColor && i === cardState.paletteIndex) ||
-              (cardState.activeTab === 2 && i === cardState.greetingIndex);
+              (cardState.activeTab === 1 && !cardState.useCustomColor && i === cardState.paletteIndex);
             const pad = pressedId === rect.id ? 3 : 0;
             const rx = rect.x + pad;
             const ry = rect.y + pad;
@@ -955,7 +1145,6 @@ export function createScene() {
             } else if (cardState.activeTab === 1) {
               const item = PALETTES[i];
               if (ly.customColorOpen) {
-                // 紧凑 3×2 预设卡（内联调色板展开时）
                 ctx.fillStyle = item.primary;
                 ctx.beginPath();
                 ctx.arc(rx + rw / 2, ry + rh * 0.34, 13, 0, Math.PI * 2);
@@ -990,20 +1179,6 @@ export function createScene() {
                 roundRect(ctx, rx + 18, ry + rh - 12, rw - 36, 4.5, 2);
                 ctx.fill();
               }
-            } else {
-              const item = GREETINGS[i];
-              const lines = item.short.split('\n');
-              drawMultilineText(
-                ctx,
-                font,
-                lines,
-                rx + rw / 2,
-                ry + rh / 2,
-                34,
-                26,
-                isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.88)',
-                rw - 20
-              );
             }
 
             if (isSelected) {
@@ -1026,7 +1201,6 @@ export function createScene() {
             roundRect(ctx, cb.x, cb.y, cb.w, cb.h, 20);
             ctx.stroke();
 
-            // 实时主色色块
             const swX = cb.x + 38;
             const swY = cb.y + cb.h / 2;
             ctx.fillStyle = customHex;
@@ -1056,7 +1230,6 @@ export function createScene() {
             ctx.fillStyle = '#ffffff';
             ctx.font = '600 24px ' + font;
             ctx.fillText(ly.customColorOpen ? '收起' : '展开', cb.x + cb.w - 38, cb.y + cb.h / 2);
-            // 绘制简洁矢量展开/收起箭头（避免字体缺失三角符）
             const chevX = cb.x + cb.w - 22;
             const chevY = cb.y + cb.h / 2;
             ctx.strokeStyle = '#ffffff';
@@ -1090,11 +1263,14 @@ export function createScene() {
           ctx.textBaseline = 'middle';
           ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
           ctx.font = '22px ' + font;
-          ctx.fillText('相同参数生成同一棵树 · 专属编号 ' + sel.code, ly.cx, ly.hintY, ly.bw);
+          const hintText = cardState.activeTab === 2
+            ? '共 42 句中英祝福 · 已选：' + sel.greeting.full
+            : '相同参数生成同一棵树 · 专属编号 ' + sel.code;
+          ctx.fillText(hintText, ly.cx, ly.hintY, ly.bw);
           ctx.restore();
         }
 
-        // 底部行动按钮（使用通过 WCAG 对比度保障的 uiAccent 底色并自动择取高对比文字色）
+        // 底部行动按钮
         const ctaFill = pal.uiAccent || pal.primary;
         const ctaText = pickReadableOnFill(ctaFill);
         if (ly.nextBtn) {
@@ -1157,7 +1333,7 @@ export function createScene() {
             box: ly.box,
             name: sel.name.label,
             blessing: sel.greeting.full,
-            order: sel.columnOrder,
+            fontId: sel.font.id,
           });
           drawChristmasTree(ctx, font, previewScene.treeLayout, spec, time, { reveal });
         }
@@ -1196,7 +1372,7 @@ export function createScene() {
         return;
       }
 
-      // phase === 'tree'：原比例居中大树（≥92% 画布宽）+ 左侧安全区内竖排手写文案 + 底部操作按钮
+      // phase === 'tree'：顶部横排手写信笺头 + 原比例居中大树（≥92% 画布宽，零压树）+ 底部 3 按钮
       const ts = ly.treeScene;
 
       // 1. 原比例居中发光圣诞树
@@ -1209,11 +1385,10 @@ export function createScene() {
         drawStar4(ctx, sp.x, sp.y, sp.size * (0.6 + 0.4 * alpha), sp.color, alpha);
       }
 
-      // 3. 树左侧叠加文字区的 7 层羽化深夜可读性蒙版 + 竖排手写 To 名字与祝福语
-      drawTextReadabilityScrim(ctx, ts, pal);
-      drawVerticalTextOnCanvas(ctx, ts, sel.font.id, pal);
+      // 3. 树顶上方纯夜空带内的横排手写信笺头（无树体压暗蒙版，零压树像素）
+      drawHorizontalTextOnCanvas(ctx, ts, sel.font.id, pal);
 
-      // 4. 顶部柔和元信息小字（严格在 box 内，不遮挡树顶星）
+      // 4. 顶部柔和元信息小字（严格在 box 内）
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1227,7 +1402,7 @@ export function createScene() {
       );
       ctx.restore();
 
-      // 5. 底部三枚安全区按钮：修改预设 / 切换列序 / 再生成一棵
+      // 5. 底部三枚安全区按钮：修改预设 / 合上信封 / 再生成一棵
       drawPillButton(ctx, font, ly.editBtn, '修改预设', {
         radius: 24,
         pressed: pressedId === ly.editBtn.id,
@@ -1237,14 +1412,14 @@ export function createScene() {
         textColor: '#ffffff',
         fontSize: 26,
       });
-      drawPillButton(ctx, font, ly.orderBtn, sel.columnOrder === 'ltr' ? '列序:左→右' : '列序:右→左', {
+      drawPillButton(ctx, font, ly.closeEnvBtn, '合上信封', {
         radius: 24,
-        pressed: pressedId === ly.orderBtn.id,
+        pressed: pressedId === ly.closeEnvBtn.id,
         fill: 'rgba(255, 255, 255, 0.12)',
         stroke: pal.primary,
         lineWidth: 2,
         textColor: '#ffffff',
-        fontSize: 25,
+        fontSize: 26,
       });
       const treeCtaFill = pal.uiAccent || pal.primary;
       const treeCtaText = pickReadableOnFill(treeCtaFill);
