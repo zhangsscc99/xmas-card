@@ -10,8 +10,8 @@ import { computeTreeGeometry } from '../../web/assets/card-layout.js';
 import { getCurrentTreeSpec } from '../card-data.js';
 import { BUNDLED_FONTS, getUiFontStack } from '../fonts.js';
 import { createScene, DEFAULT_COVER, computeFeedLayout } from '../scenes/feed.js';
-import { createFeedArt, feedViewport } from '../feed-art.js';
-import { showBackdrop, showFeedTree } from '../stage.js';
+import { createFeedArt, feedViewport, feedTreeRenderRect } from '../feed-art.js';
+import { showFeedTree } from '../stage.js';
 import { envelopeSheet } from '../envelope-frames.js';
 
 const root = new URL('../', import.meta.url);
@@ -20,7 +20,12 @@ const dpr = 2, width = 390 * dpr, height = 761 * dpr;
 const scale = height / 1560, ox = width / 2 - 360 * scale;
 const box = { left: 0, top: 116*dpr/scale, bottom: 620*dpr/scale,
   right: (329*dpr - ox)/scale, railY: 356*dpr/scale };
-const layout = computeFeedLayout(box);
+const layout = computeFeedLayout(box, {
+  canvasWidth: 720,
+  canvasHeight: 1560,
+  screenWidth: width / scale,
+  screenHeight: height / scale,
+});
 const model = getCurrentTreeSpec();
 globalThis.window = { innerWidth: 390, innerHeight: 761, devicePixelRatio: dpr, addEventListener() {} };
 globalThis.document = { createElement: () => createCanvas(1,1) };
@@ -71,38 +76,48 @@ test('默认 Feed 与 C 的实际整屏像素相同', () => {
   assert.equal(digest(), digest('c'));
 });
 
-function measureLayer(draw, minRatio = .8) {
+function measureLayer(draw, minWidthRatio = .95, minHeightRatio = .65, maxBottomGap = .12) {
   const app = host(), g = app.canvas.getContext('2d');
   app.applyDesignTransform(g);
   draw(g,app);
   const rgba = pixels(g);
-  let min = width, max = -1;
+  let minX = width, maxX = -1, minY = height, maxY = -1;
   for (let i=3; i<rgba.length; i+=4) {
     if (rgba[i]<=6) continue;
-    const x = (i >> 2) % width;
-    min = Math.min(min,x);
-    max = Math.max(max,x);
+    const p = i >> 2;
+    const x = p % width;
+    const y = (p - x) / width;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
   }
-  const ratio = (max-min+1)/width, offset = Math.abs((min+max+1)/2-width/2)/width;
-  assert.ok(ratio>=minRatio && offset<=.01, JSON.stringify({min,max,ratio,offset,minRatio}));
-  return {min,max,ratio,offset};
+  const widthRatio = (maxX - minX + 1) / width;
+  const heightRatio = (maxY - minY + 1) / height;
+  const bottomGapRatio = (height - 1 - maxY) / height;
+  const offset = Math.abs((minX + maxX + 1) / 2 - width / 2) / width;
+  assert.ok(
+    widthRatio >= minWidthRatio && heightRatio >= minHeightRatio && bottomGapRatio <= maxBottomGap && offset <= .01,
+    JSON.stringify({ minX, maxX, minY, maxY, widthRatio, heightRatio, bottomGapRatio, offset, minWidthRatio, minHeightRatio, maxBottomGap })
+  );
+  return { minX, maxX, minY, maxY, widthRatio, heightRatio, bottomGapRatio, offset };
 }
 
-test('共享树像素占宽 ≥75% 且三款含顶饰的封面树层均占宽 ≥80%，中轴偏差 ≤1%，互动栏只有背景', () => {
-  const {tree,tapZone} = layout;
-  assert.ok(tapZone.x+tapZone.w<=box.right);
-  const bg = host();
-  const ctx = bg.canvas.getContext('2d');
-  showBackdrop(ctx,bg.canvas,model.palette);
-  const backdrop = pixels(ctx);
-  console.log('unmasked tree',measureLayer((g,app)=>showFeedTree(g,app,model,tree,feedViewport(tree)), .75));
+test('共享树与三款全屏封面树层均占宽 ≥95%（树体 ≥90%）、占高 ≥65%、树底距屏底 ≤12%、中轴 ≤1%，热区与胶囊避开互动栏及主按钮', () => {
+  const { tree, tapZone, badge, dotsBottom } = layout;
+  assert.ok(tree.widthRatio >= 0.95, 'layout tree widthRatio=' + tree.widthRatio);
+  assert.ok(tree.heightRatio >= 0.65, 'layout tree heightRatio=' + tree.heightRatio);
+  assert.ok(tree.bottomGapRatio <= 0.12, 'layout tree bottomGapRatio=' + tree.bottomGapRatio);
+  assert.ok(tapZone.x + tapZone.w <= box.right, 'tapZone 越入右侧避让区');
+  // 胶囊与 6 色点必须与模拟器平台「进入详情」按钮（y=620.5 CSS px）保持 >= 8 CSS px 间距
+  const badgeBottomCss = (badge.y + badge.h) * scale / dpr;
+  const dotsBottomCss = dotsBottom * scale / dpr;
+  assert.ok(620.5 - badgeBottomCss >= 8, '胶囊距主按钮 ' + (620.5 - badgeBottomCss));
+  assert.ok(620.5 - dotsBottomCss >= 8, '色点距主按钮 ' + (620.5 - dotsBottomCss));
+  const renderRect = feedTreeRenderRect(layout);
+  console.log('unmasked tree', measureLayer((g, app) => showFeedTree(g, app, model, renderRect, feedViewport(renderRect)), .90, .65, .12));
   for (const variant of variants) {
-    console.log(variant,measureLayer((g,app)=>createFeedArt(variant)(g,app,model,layout,false)));
-    const frame = render(variant);
-    for (let y=356*dpr; y<658*dpr; y++) {
-      const start = (y*width+329*dpr)*4, end = (y+1)*width*4;
-      assert.deepEqual(frame.subarray(start,end), backdrop.subarray(start,end), variant+' rail row '+y);
-    }
+    console.log(variant, measureLayer((g, app) => createFeedArt(variant)(g, app, model, layout, false), .95, .65, .12));
   }
 });
 
