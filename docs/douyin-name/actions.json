@@ -1,0 +1,44 @@
+{
+  "steps": [
+    {
+      "id": "feed_theme",
+      "name": "推荐流点信封换色",
+      "scene": "feed",
+      "canvas_point": { "x": 0.44, "y": 0.43 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.18, "y": 0.34, "width": 0.52, "height": 0.2, "min_fraction": 0.025 }
+      }
+    },
+    {
+      "id": "tap_laogong",
+      "name": "点选伴侣组「老公」更新只读名字框与计数",
+      "scene": "detail",
+      "canvas_point": { "x": 0.1696, "y": 0.559 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.08, "y": 0.43, "width": 0.8, "height": 0.42, "min_fraction": 0.002 }
+      }
+    },
+    {
+      "id": "tap_mama",
+      "name": "点选家人组「妈妈」更新只读名字框与分组标签",
+      "scene": "detail",
+      "canvas_point": { "x": 0.3883, "y": 0.623 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.08, "y": 0.43, "width": 0.8, "height": 0.42, "min_fraction": 0.002 }
+      }
+    },
+    {
+      "id": "tap_guimi",
+      "name": "点选女生朋友组「闺蜜」展示多行称谓栅格激活态",
+      "scene": "detail",
+      "canvas_point": { "x": 0.1982, "y": 0.809 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.08, "y": 0.43, "width": 0.8, "height": 0.42, "min_fraction": 0.002 }
+      }
+    }
+  ]
+}

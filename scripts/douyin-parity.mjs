@@ -8,9 +8,9 @@ import { encodeCardToSearch } from '../web/assets/url-state.js';
 
 const viewport = { width: 390, height: 844 };
 const cases = [
-  ['rose', 'xiaoman', 'zh_warm_1', 'rose', 'longcang'],
-  ['custom', 'linxi', 'en_1', 'custom-6bffc9', 'yozai'],
-  ['gold', 'wanfeng', 'en_2', 'champagne', 'mashanzheng'],
+  ['rose', 'qinaide', 'zh_warm_1', 'rose', 'longcang'],
+  ['custom', 'mama', 'en_1', 'custom-6bffc9', 'yozai'],
+  ['gold', 'ta', 'en_2', 'champagne', 'mashanzheng'],
 ];
 const out = new URL('../docs/douyin-parity/', import.meta.url);
 const decode = data => Buffer.from(data.split(',')[1], 'base64');

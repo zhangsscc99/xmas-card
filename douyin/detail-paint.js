@@ -4,12 +4,12 @@ import {
   CARD_FONTS,
   PALETTES,
   GREETINGS,
+  NAME_GROUPS,
   NAMES,
   BLESSING_GROUPS,
   cardState as state,
   getGroupPageCount,
   getCustomHex,
-  validName,
 } from './card-data.js';
 import { getFontStack, getBlessingFontStack } from './shared/fonts.js';
 import { hexToRgb, hslToRgb, rgbToHex } from './shared/palettes.js';
@@ -20,7 +20,14 @@ const main = '#fff8fc',
 const border = 'rgba(255,255,255,.13)',
   input = 'rgba(8,6,16,.65)';
 const glass = 'rgba(255,255,255,.04)',
-  selected = 'rgba(255,255,255,.10)';
+  selected = 'rgba(255,255,255,.12)';
+const GROUP_STYLE = {
+  partner: { fill: 'rgba(255,130,185,.10)', edge: 'rgba(255,172,214,.28)', text: '#ffe6f2' },
+  family: { fill: 'rgba(255,196,128,.10)', edge: 'rgba(255,214,162,.28)', text: '#fff1de' },
+  male_friend: { fill: 'rgba(122,202,255,.10)', edge: 'rgba(158,218,255,.28)', text: '#e4f4ff' },
+  female_friend: { fill: 'rgba(198,152,255,.10)', edge: 'rgba(218,184,255,.28)', text: '#f3e8ff' },
+  general: { fill: 'rgba(255,255,255,.09)', edge: 'rgba(255,255,255,.30)', text: '#fff8fc' },
+};
 
 function box(ctx, r, color, edge = border, radius = 13, glow) {
   ctx.save();
@@ -107,7 +114,8 @@ export function paintForm(ctx, ly, sel, ui, font) {
   const text = lettering(ctx, font);
   const pal = sel.palette,
     accent = pal.uiAccent;
-  const name = ui.nameOpen ? ui.draft : sel.name.label;
+  const name = sel.name.label;
+  const groupMeta = NAME_GROUPS.find((g) => g.id === sel.name.group) || NAME_GROUPS[0];
   const title = getFontStack('serif');
   emblem(ctx, cx, pal);
   text('X M A S   S T A R L I G H T   P O S T', cx, 84, 11, accent, 'center', panel.w);
@@ -120,10 +128,37 @@ export function paintForm(ctx, ly, sel, ui, font) {
     text(left, r.x, r.y + 12, 13, main, 'left', r.w * 0.48);
     text(right, r.x + r.w, r.y + 12, 12, color, 'right', r.w * 0.52);
   }
-  const incomplete = ui.nameOpen && !validName(name);
-  const count = incomplete ? (name ? '中点后再选一字' : '请点选名字') : name.length + '/3';
-  label(s.name, '祝福人名字', count, incomplete ? accent : subtle);
+  const count = '已选 ' + (state.nameIndex + 1) + '/' + NAMES.length;
+  label(s.name, '祝福人名字', count, subtle);
   text('*', s.name.x + 74, s.name.y + 12, 13, accent);
+  if (ly.nameDisplay) {
+    const nd = ly.nameDisplay;
+    const ndMy = nd.y + nd.h / 2;
+    const gs = GROUP_STYLE[sel.name.group] || GROUP_STYLE.general;
+    box(ctx, nd, input, border);
+    text(name, nd.x + 14, ndMy, 16, main, 'left', nd.w - 108);
+    const badgeW = groupMeta.label.length >= 4 ? 76 : 54;
+    const badgeX = nd.x + nd.w - badgeW - 10;
+    box(ctx, { x: badgeX, y: ndMy - 12, w: badgeW, h: 24 }, gs.fill, gs.edge, 12);
+    text(groupMeta.label, badgeX + badgeW / 2, ndMy, 11.5, gs.text, 'center', badgeW - 8);
+  }
+  if (ly.titleGrid && ly.titleGrid.dividers.length) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,.11)';
+    ctx.lineWidth = 1;
+    for (const d of ly.titleGrid.dividers) {
+      ctx.beginPath();
+      if (d.orientation === 'h') {
+        ctx.moveTo(d.x, d.y + 0.5);
+        ctx.lineTo(d.x + d.w, d.y + 0.5);
+      } else {
+        ctx.moveTo(d.x + 0.5, d.y);
+        ctx.lineTo(d.x + 0.5, d.y + d.h);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   label(s.palette, '树的光晕配色', state.randomPalette ? '生成时随机揭晓' : pal.name);
   label(s.font, '贺卡字体风格', state.randomFont ? '生成时随机揭晓' : sel.font.name + ' · ' + sel.font.tag);
   const b = s.blessing;
@@ -155,21 +190,22 @@ export function paintForm(ctx, ly, sel, ui, font) {
       path(ctx, [x + w - 26, my - dir * 2, x + w - 22, my + dir * 2, x + w - 18, my - dir * 2], muted);
     }
     switch (id) {
-      case 'name':
-        box(ctx, r, input, ui.nameOpen ? accent : border);
-        text(name || '点选 1 至 3 字', x + 14, my, 16, name ? main : subtle, 'left', w - 135);
-        text('点字拼名字', x + w - 39, my, 13, accent, 'right');
-        arrow(ui.nameOpen);
+      case 'title': {
+        const entry = NAMES[v];
+        const active = state.nameIndex === v;
+        const gs = GROUP_STYLE[entry.group] || GROUP_STYLE.general;
+        box(
+          ctx,
+          r,
+          active ? selected : gs.fill,
+          active ? accent : gs.edge,
+          12,
+          active && pal.uiAccentSoft,
+        );
+        const fontSize = w < 52 && Array.from(entry.label).length >= 3 ? 12 : 13;
+        text(entry.label, mx, my, fontSize, active ? accent : gs.text, 'center', w - 6, font, active ? 600 : 400);
         break;
-      case 'quick':
-        chip(NAMES[v].label, name === NAMES[v].label);
-        break;
-      case 'letter':
-        chip(v, false, (!ui.replace && name.length === 3) || (v === '·' && name.length !== 1) ? subtle : main);
-        break;
-      case 'nameAction':
-        chip(v, v === '完成' && !incomplete, v === '完成' ? subtle : main);
-        break;
+      }
       case 'palette': {
         const p = PALETTES[v];
         const active = state.randomPalette ? !p : !state.useCustomColor && state.paletteIndex === v;
@@ -263,7 +299,7 @@ export function paintForm(ctx, ly, sel, ui, font) {
         g.addColorStop(1, pal.sealRim);
         box(ctx, r, g, border, 16, pal.uiAccentSoft);
         text(
-          incomplete ? '请点选名字' : '装进圣诞信封',
+          '装进圣诞信封',
           mx - 12,
           my,
           16,

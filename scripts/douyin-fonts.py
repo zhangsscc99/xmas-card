@@ -18,10 +18,10 @@ root = Path(__file__).resolve().parents[1]
 project = root / "douyin"
 catalog = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", """
 import { FONTS } from './douyin/shared/fonts.js';
-import { NAME_CHARS, NAMES, GREETINGS, CARD_FONTS, PALETTES } from './douyin/card-data.js';
+import { NAMES, GREETINGS, CARD_FONTS, PALETTES } from './douyin/card-data.js';
 console.log(JSON.stringify({
   faces: FONTS.map((f,i)=>({...f, path:CARD_FONTS[i].path})),
-  card: NAME_CHARS.join('')+NAMES.map(n=>n.label).join('')+GREETINGS.map(g=>g.full).join(''),
+  card: NAMES.map(n=>n.label).join('')+GREETINGS.map(g=>g.full).join(''),
   ui: PALETTES.map(p=>p.name).join('')+FONTS.map(f=>f.tag+f.name).join(''),
 }));
 """], cwd=root))
@@ -73,9 +73,26 @@ def truetype(font, label):
     return font
 
 
+RAW_FILES = {
+    "sans": "NotoSansCJKsc-Regular.otf",
+    "serif": "NotoSerifCJKsc-Medium.otf",
+    "wenkai": "LXGWWenKai-Medium.ttf",
+    "kuaile": "ZCOOLKuaiLe-Regular.ttf",
+    "zhimang": "ZhiMangXing-Regular.ttf",
+    "smiley": "SmileySans-Oblique.ttf",
+    "longcang": "LongCang-Regular.ttf",
+    "yozai": "Yozai-Regular.ttf",
+    "mashanzheng": "MaShanZheng-Regular.ttf",
+}
+
+arg_path = Path(sys.argv[1])
 for face in catalog["faces"]:
     key = face["id"]
-    src = sys.argv[1] if key == "sans" else root / "web/assets/fonts" / face["file"]
+    if arg_path.is_dir():
+        cand = arg_path / RAW_FILES.get(key, "")
+        src = cand if cand.exists() else root / "web/assets/fonts" / face["file"]
+    else:
+        src = arg_path if key == "sans" else root / "web/assets/fonts" / face["file"]
     chars = ui if key == "sans" else card
     if face["isHandwrite"]:
         chars += "龙藏手写悠哉马善政楷书"

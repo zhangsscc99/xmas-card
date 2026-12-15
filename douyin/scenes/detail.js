@@ -4,8 +4,6 @@ import {
   getSelection,
   getCurrentTreeSpec,
   selectName,
-  selectComposedName,
-  appendNameChar,
   selectPalette,
   setCustomColorHex,
   toggleCustomColorOpen,
@@ -52,10 +50,7 @@ export function createScene() {
   let time = 0;
   const ui = {
     scroll: 0,
-    nameOpen: false,
     blessingOpen: false,
-    draft: '',
-    replace: true,
     cleanMode: false,
     chromeAlpha: 1,
   };
@@ -86,33 +81,10 @@ export function createScene() {
     );
   }
 
-  function editDraft(value) {
-    ui.draft = value;
-    ui.replace = false;
-    selectComposedName(value);
-  }
-
   function activate({ id, value }) {
     switch (id) {
-      case 'name':
-        ui.nameOpen = !ui.nameOpen;
-        ui.draft = getSelection().name.label;
-        ui.replace = true;
-        reveal('name');
-        break;
-      case 'quick':
+      case 'title':
         selectName(value);
-        ui.draft = getSelection().name.label;
-        ui.replace = true;
-        break;
-      case 'letter':
-        if (value !== '·' || ui.draft.length === 1)
-          editDraft(appendNameChar(ui.replace && value !== '·' ? '' : ui.draft, value));
-        break;
-      case 'nameAction':
-        if (value === '完成') {
-          if (selectComposedName(ui.draft)) ui.nameOpen = false;
-        } else editDraft(value === '清空' ? '' : ui.draft.slice(0, -1));
         break;
       case 'palette':
         toggleCustomColorOpen(false);
@@ -153,11 +125,7 @@ export function createScene() {
         pickRandomGreeting();
         break;
       case 'generate':
-        if (ui.nameOpen && !selectComposedName(ui.draft)) {
-          reveal('name');
-          return;
-        }
-        ui.nameOpen = ui.blessingOpen = ui.cleanMode = false;
+        ui.blessingOpen = ui.cleanMode = false;
         ui.chromeAlpha = 1;
         toggleCustomColorOpen(false);
         generateCard();
@@ -245,9 +213,6 @@ export function createScene() {
       app.dpr,
       app.fontVersion,
       ly.scroll,
-      ui.nameOpen,
-      ui.draft,
-      ui.replace,
       ui.blessingOpen,
       sel.name.id,
       sel.palette.id,
