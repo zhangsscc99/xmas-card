@@ -15,7 +15,7 @@ const cases = [
 const out = new URL('../docs/douyin-parity/', import.meta.url);
 const decode = data => Buffer.from(data.split(',')[1], 'base64');
 
-async function capture(browser, [, nameId, greetingId, paletteId, fontId]) {
+export async function capture(browser, [, nameId, greetingId, paletteId, fontId]) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 2 });
   const [dy, web] = await Promise.all([context.newPage(), context.newPage()]);
   const errors = [];

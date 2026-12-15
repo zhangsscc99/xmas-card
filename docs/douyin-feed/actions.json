@@ -1,0 +1,232 @@
+{
+  "steps": [
+    {
+      "id": "theme",
+      "name": "轻触树身切换配色",
+      "scene": "feed",
+      "canvas_point": {
+        "x": 0.5,
+        "y": 0.43
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.18,
+          "y": 0.34,
+          "width": 0.52,
+          "height": 0.2,
+          "min_fraction": 0.025
+        }
+      }
+    },
+    {
+      "id": "scroll",
+      "name": "滑至配色与字体",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.4872,
+        "y": 0.8839
+      },
+      "gesture": {
+        "type": "drag",
+        "duration_ms": 500,
+        "dx": 0,
+        "dy": -470
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "scroll-bottom",
+      "name": "滑至装信封按钮",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.4872,
+        "y": 0.8839
+      },
+      "gesture": {
+        "type": "drag",
+        "duration_ms": 500,
+        "dx": 0,
+        "dy": -470
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "seal",
+      "name": "装进圣诞信封",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.8874
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "open",
+      "name": "拆信",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.5782
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.26,
+          "y": 0.45,
+          "width": 0.45,
+          "height": 0.21,
+          "min_fraction": 0.003
+        }
+      }
+    },
+    {
+      "id": "tree",
+      "name": "正常树态",
+      "scene": "detail",
+      "gesture": {
+        "type": "wait",
+        "duration_ms": 2100
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    },
+    {
+      "id": "enter_clean",
+      "name": "点击保存贺卡图进入截屏友好态",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.8874
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.12,
+          "y": 0.84,
+          "width": 0.72,
+          "height": 0.12,
+          "min_fraction": 0.01
+        }
+      }
+    },
+    {
+      "id": "clean_settle",
+      "name": "截屏友好态淡出完成",
+      "scene": "detail",
+      "gesture": {
+        "type": "wait",
+        "duration_ms": 400
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.13,
+          "width": 0.78,
+          "height": 0.85,
+          "min_fraction": 0.0001
+        }
+      }
+    },
+    {
+      "id": "restore_buttons",
+      "name": "点击画面恢复按钮态",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.4821,
+        "y": 0.52
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.12,
+          "y": 0.84,
+          "width": 0.72,
+          "height": 0.12,
+          "min_fraction": 0.01
+        }
+      }
+    },
+    {
+      "id": "restore_settle",
+      "name": "按钮态恢复完成",
+      "scene": "detail",
+      "gesture": {
+        "type": "wait",
+        "duration_ms": 400
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.13,
+          "width": 0.78,
+          "height": 0.85,
+          "min_fraction": 0.0001
+        }
+      }
+    },
+    {
+      "id": "close",
+      "name": "合上信封",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.7256,
+        "y": 0.1682
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.1,
+          "y": 0.18,
+          "width": 0.77,
+          "height": 0.73,
+          "min_fraction": 0.018
+        }
+      }
+    }
+  ]
+}

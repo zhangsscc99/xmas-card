@@ -1,6 +1,6 @@
 /// <reference path="./.dy/dy.d.ts" />
 // 随机圣诞树贺卡：抖音小站双场景 Canvas 2D 入口
-//   - Feed（scenes/feed.js）展示蝴蝶结丝带信封封面，详情页（scenes/detail.js）负责预设/定制色/42句分组祝福/手写字体/横排树
+//   - Feed（scenes/feed.js）展示发光圣诞树封面，详情页（scenes/detail.js）负责预设/定制色/42句分组祝福/手写字体/横排树
 //   - 生命周期只注册一个 dy.onLifecycleChange(fn) 入口
 //   - 首屏同步初始化取得 dy.deferFeedReady() 回调，首帧绘制且输入就绪后调用
 //   - 随包 TTF 字体（9 款中文含界面字体 + 3 款英文手写搭档）在 Ready 后经 dy.loadFont / FontFace 加载
@@ -116,7 +116,11 @@ function layoutBox() {
   const best = candidates.reduce(function (acc, r) {
     return !acc || (r.right - r.left) * (r.bottom - r.top) > (acc.right - acc.left) * (acc.bottom - acc.top) ? r : acc;
   }, null);
-  return best ? { ...best, canvasWidth: right, canvasHeight: bottom } : null;
+  if (!best) return null;
+  // 右侧互动栏并非通高，保留实际起点给 Feed 的非交互树冠层。
+  const railY = Math.min(bottom, ...(snapshot.avoidAreas || []).map(designRect)
+    .filter(r => r.left >= best.right && r.left < right).map(r => r.top));
+  return { ...best, canvasWidth: right, canvasHeight: bottom, railY };
 }
 
 // ---------------- 共享云存档与状态 ----------------
