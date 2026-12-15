@@ -1,28 +1,47 @@
 // Feed 封面场景（独立文件，遵循 container.md Feed 规范）：
-//   - 展示深色星空下的缎面蝴蝶结丝带圣诞信封封面，一眼看懂「信封里藏着圣诞树」
-//   - 仅支持独立单击：点信封切换预览配色并触发星光波纹反馈，禁止双击/连击/拖动/滑动/长按
+//   - 首屏主体为程序渲染的发光大圣诞树（复用 shared/tree-renderer.js renderTreeCanvas，默认极光翡翠绿）
+//   - 顶部展示详情页同款诱人两行主标题与副标题，全部元素对齐物理屏幕水平中轴（canvasWidth / 2）
+//   - 仅支持独立单击：点圣诞树或安全区空白在 6 套预设配色间切换并触发星光波纹反馈，禁止双击/连击/拖动/滑动/长按
 //   - 无业务弹窗、Toast、二级面板；不自绘与平台主按钮竞争的「进入详情」按钮
-//   - 全部核心文字与可点热区位于 app.box 安全区内，命中区 >= 88×88
+//   - 全部核心文字与可点热区位于 app.box 安全区内且不进入 avoidAreas，命中区 >= 88×88
 
 import {
   PALETTES,
   cardState,
   getSelection,
+  getCurrentTreeSpec,
   cyclePalette,
 } from '../card-data.js';
+import { getFontStack } from '../shared/fonts.js';
 import { inside, roundRect, centerSafeBox } from '../ui-kit.js';
-import { showSky } from '../stage.js';
-import { showEnvelope } from '../envelope-frames.js';
+import { showSky, showFeedTree, burst, FEED_TREE_STAGE } from '../stage.js';
 
 const DESIGN_W = 720;
+const MIN_HIT = 88;
 const TAP_SLOP = 22;
 const TAP_TIME = 750;
 const MAX_RIPPLES = 10;
 const RIPPLE_DURATION = 0.55;
 
+// 与详情页头部完全一致的宣传文案（主标题两行 + 副标题最多两行）
+export const FEED_TITLE_LINES = [
+  '把一棵发光的圣诞树',
+  '藏进信封送给 TA',
+];
+export const FEED_SUBTITLE_TEXT = '无需画画，点选名字与祝福，生成一棵独一无二的星光圣诞树';
+export const FEED_SUBTITLE_LINES = [
+  '无需画画，点选名字与祝福，',
+  '生成一棵独一无二的星光圣诞树',
+];
+
+// 与 FEED_TREE_STAGE(390×724) 中 renderTreeCanvas 的 treeBox 比例严格一致（412 / 366.6）
+const TREE_BOX_ASPECT = 412 / 366.6;
+const TREE_WIDTH_RATIO = 0.915;
+
 // 纯函数布局：供渲染、命中检测和单元测试共用。
 // 通过共享 centerSafeBox 将构图基准锁死在物理屏幕中轴（canvasWidth / 2），
-// 右侧避让区只通过对称留边/缩尺寸/换行避让，绝不移动中轴。
+// 右侧避让区只通过对称留边/缩尺寸/换行避让，绝不移动中轴；
+// 树体作为全屏主视觉居中铺展（宽 >= 80% 画布宽），可点热区与文字严格留在安全区内。
 export function computeFeedLayout(box, opts = {}) {
   const canvasWidth = opts.canvasWidth ?? box.canvasWidth ?? DESIGN_W;
   const safeBox = centerSafeBox(box, canvasWidth);
@@ -31,34 +50,53 @@ export function computeFeedLayout(box, opts = {}) {
   const cx = safeBox.cx;
   const k = Math.min(1, w / 460, h / 760);
 
-  const titleY = safeBox.top + Math.max(40, h * 0.09);
-  const subTitleY = titleY + Math.max(46, 52 * k);
-  const subTitleLines = w < 420
-    ? ['点信封切换配色', '进详情定制贺卡']
-    : ['点信封切换配色 · 进详情定制贺卡'];
-  const subTitleLineGap = Math.max(28, Math.round(34 * k));
-  const subTitleBottomY = subTitleY + (subTitleLines.length - 1) * subTitleLineGap;
+  // 顶部两行主标题 + 最多两行副标题（按安全区对称宽自适应字号，绝不换行错乱）
+  const titleFontSize = Math.round(Math.min(54, Math.max(32, w / 9.4)));
+  const titleLineGap = Math.round(titleFontSize * 1.24);
+  const titleY1 = safeBox.top + Math.max(22, Math.round(titleFontSize * 0.50));
+  const titleY2 = titleY1 + titleLineGap;
+  const titleTop = titleY1 - Math.round(titleFontSize * 0.56);
+  const titleBottom = titleY2 + Math.round(titleFontSize * 0.56);
 
-  const envW = Math.min(w, Math.max(Math.min(220, w), Math.min(448, Math.round(w * 0.94))));
-  const envH = Math.max(
-    Math.min(150, Math.round(h * 0.38)),
-    Math.min(292, Math.round(envW * 0.65), Math.round(h * 0.38))
-  );
-  const minEnvY = subTitleBottomY + Math.max(28, Math.round(36 * k));
-  const maxEnvY = safeBox.bottom - envH - Math.max(110, h * 0.16);
-  const idealEnvY = safeBox.top + (h - envH) * 0.50;
-  const envY = Math.min(maxEnvY, Math.max(minEnvY, idealEnvY));
+  const subFontSize = Math.round(Math.min(25, Math.max(18, w / 15.2)));
+  const subLineGap = Math.round(subFontSize * 1.38);
+  const subTitleY = titleBottom + Math.max(20, Math.round(subFontSize * 0.96));
+  const subTitleLines = FEED_SUBTITLE_LINES.slice();
+  const subTitleBottomY = subTitleY + (subTitleLines.length - 1) * subLineGap + Math.round(subFontSize * 0.65);
 
-  const envelope = {
-    x: cx - envW / 2,
-    y: envY,
-    w: envW,
-    h: envH,
+  const title = {
+    x: safeBox.left,
+    y: titleTop,
+    w,
+    h: titleBottom - titleTop,
+    cx,
+    cy: (titleY1 + titleY2) / 2,
+    lines: FEED_TITLE_LINES.slice(),
+    lineYs: [titleY1, titleY2],
+    fontSize: titleFontSize,
+    lineGap: titleLineGap,
   };
 
-  const badgeW = Math.min(w, 384);
-  const badgeH = 44;
-  const badgeY = Math.min(safeBox.bottom - 72, envelope.y + envelope.h + Math.max(42, h * 0.065));
+  const subTitle = {
+    x: safeBox.left,
+    y: subTitleY - Math.round(subFontSize * 0.65),
+    w,
+    h: subTitleBottomY - (subTitleY - Math.round(subFontSize * 0.65)),
+    cx,
+    cy: subTitleY,
+    text: FEED_SUBTITLE_TEXT,
+    lines: subTitleLines,
+    fontSize: subFontSize,
+    lineGap: subLineGap,
+    bottom: subTitleBottomY,
+  };
+
+  // 底部紧凑配色指示（严格在安全区内，给大圣诞树留足垂直舞台并远离底部平台主按钮）
+  const dotsY = safeBox.bottom - 16;
+  const dotGap = Math.min(28, Math.max(16, Math.floor((w - 28) / Math.max(1, PALETTES.length - 1))));
+  const badgeH = 38;
+  const badgeW = Math.min(w, 376);
+  const badgeY = dotsY - 38;
   const badge = {
     x: cx - badgeW / 2,
     y: badgeY - badgeH / 2,
@@ -68,27 +106,35 @@ export function computeFeedLayout(box, opts = {}) {
     cy: badgeY,
   };
 
-  const dotsY = Math.min(safeBox.bottom - 24, badgeY + 46);
-  const dotGap = Math.min(28, Math.max(16, Math.floor((w - 28) / Math.max(1, PALETTES.length - 1))));
-  const titleH = Math.max(32, Math.round(52 * k));
-  const title = {
-    x: safeBox.left,
-    y: titleY - titleH / 2,
-    w,
-    h: titleH,
+  // 主视觉大圣诞树包围盒：水平严格对齐物理中轴（canvasWidth / 2），宽 >= 80% 画布宽
+  // 垂直留白使树顶星紧承副标题下方且底座礼盒完整露在配色胶囊之上、不被遮挡
+  const treeW = Math.round(canvasWidth * TREE_WIDTH_RATIO);
+  const treeH = Math.round(treeW * TREE_BOX_ASPECT);
+  const visualTop = subTitleBottomY - 34;
+  const visualBottom = badge.y + 12;
+  const idealTreeY = Math.round((visualTop + visualBottom - treeH) / 2);
+  const treeY = Math.max(subTitleBottomY - 40, Math.min(badge.y + 14 - treeH, idealTreeY));
+  const tree = {
+    x: cx - treeW / 2,
+    y: treeY,
+    w: treeW,
+    h: treeH,
     cx,
-    cy: titleY,
+    cy: treeY + treeH / 2,
+    widthRatio: treeW / canvasWidth,
+    centerOffsetRatio: Math.abs(cx - canvasWidth / 2) / canvasWidth,
   };
-  const subH = subTitleLines.length > 1 ? subTitleLineGap + Math.round(30 * k) : Math.round(32 * k);
-  const subTitle = {
-    x: safeBox.left,
-    y: subTitleY - Math.round(16 * k),
-    w,
-    h: subH,
-    cx,
-    cy: subTitleY,
-    lines: subTitleLines,
-    lineGap: subTitleLineGap,
+
+  // 独立单击热区：覆盖树体与安全区空白（严格位于 safeBox 内并留 4du 避让边距，绝不触碰右侧避让区，>= 88×88）
+  const tapInset = w > MIN_HIT + 12 ? 4 : 0;
+  const tapTop = Math.max(safeBox.top, Math.min(safeBox.bottom - MIN_HIT, Math.round(subTitleBottomY)));
+  const tapH = Math.max(MIN_HIT, safeBox.bottom - tapTop);
+  const tapW = Math.max(MIN_HIT, Math.floor(w - tapInset * 2));
+  const tapZone = {
+    x: cx - tapW / 2,
+    y: Math.min(safeBox.bottom - tapH, tapTop),
+    w: tapW,
+    h: tapH,
   };
 
   return {
@@ -99,18 +145,19 @@ export function computeFeedLayout(box, opts = {}) {
     width: w,
     height: h,
     k,
-    titleY,
+    titleY: titleY1,
     subTitleY,
     subTitleLines,
     title,
     subTitle,
-    envelope,
+    tree,
+    tapZone,
     badgeY,
     badge,
     dotsY,
     dotGap,
     hitRects: [
-      { id: 'feed-envelope', rect: envelope },
+      { id: 'feed-tree', rect: tapZone },
     ],
   };
 }
@@ -163,6 +210,8 @@ export function createScene() {
       press = null;
     },
 
+    layout,
+
     update(dt) {
       time += dt;
       if (cardState.feedPulse > 0) {
@@ -175,7 +224,7 @@ export function createScene() {
       return true;
     },
 
-    // Feed 仅响应独立单击：按下只做视觉反馈，抬起且未滑动才切换预览配色，绝不拦截宿主上下滑翻页
+    // Feed 仅响应独立单击：按下只做微缩反馈，抬起且未滑动、未超时才切换配色，绝不拦截宿主上下滑翻页
     onPointer(type, p, e) {
       if (!app || !app.box) return;
       const ly = layout();
@@ -183,14 +232,14 @@ export function createScene() {
 
       if (type === 'pointerdown') {
         if (!press || e.timeStamp - press.time > TAP_TIME) {
-          if (inside(p, ly.envelope)) {
+          if (inside(p, ly.tapZone)) {
             press = {
               id: e.pointerId,
               x: e.clientX,
               y: e.clientY,
               time: e.timeStamp,
               moved: false,
-              rect: ly.envelope,
+              rect: ly.tapZone,
             };
             app.invalidate();
           }
@@ -213,11 +262,8 @@ export function createScene() {
       ) {
         cyclePalette();
         const sel = getSelection();
-        pushRipple(
-          press.rect.x + press.rect.w / 2,
-          press.rect.y + press.rect.h / 2,
-          sel.palette.auraRgb
-        );
+        pushRipple(p.x, p.y, sel.palette.auraRgb);
+        burst(app, p);
         app.store.syncSelection();
         app.vibrate();
       }
@@ -236,61 +282,68 @@ export function createScene() {
       if (!ly) return;
 
       const font = app.font;
-      const { cx, width, k, envelope, titleY, subTitle, badge, badgeY, dotsY, dotGap } = ly;
+      const titleFont = getFontStack('serif');
+      const { cx, width, k, tree, title, subTitle, badge, badgeY, dotsY, dotGap } = ly;
 
+      // 1. 顶部详情页同款诱人宣传文案（两行主标题 + 两行副标题，严格水平居中）
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '600 ' + Math.round(48 * k) + 'px ' + font;
-      ctx.fillText(app.title, cx, titleY, width);
+      ctx.fillStyle = '#fff8fc';
+      ctx.font = '400 ' + title.fontSize + 'px ' + titleFont;
+      for (let i = 0; i < title.lines.length; i++) {
+        ctx.fillText(title.lines[i], cx, title.lineYs[i], width);
+      }
 
-      ctx.fillStyle = sel.palette.secondary;
-      ctx.font = Math.round(28 * k) + 'px ' + font;
+      ctx.fillStyle = 'rgba(246, 236, 248, 0.78)';
+      ctx.font = subTitle.fontSize + 'px ' + font;
       for (let i = 0; i < subTitle.lines.length; i++) {
         ctx.fillText(subTitle.lines[i], cx, subTitle.cy + i * subTitle.lineGap, width);
       }
       ctx.restore();
 
+      // 2. 主视觉大圣诞树（复用 shared/tree-renderer.js renderTreeCanvas 缓存渲染，物理中轴居中）
+      const isPressed = Boolean(press && !press.moved);
+      showFeedTree(ctx, app, getCurrentTreeSpec(), tree, {
+        stageW: FEED_TREE_STAGE.width,
+        stageH: FEED_TREE_STAGE.height,
+        pressed: isPressed,
+      });
+
+      // 3. 单击切色星光波纹反馈
       for (let i = 0; i < ripples.length; i++) {
         const rp = ripples[i];
         const prog = Math.min(1, rp.t / RIPPLE_DURATION);
-        const alpha = (1 - prog) * 0.75;
+        const alpha = (1 - prog) * 0.72;
+        const radius = 28 + prog * 156;
         ctx.save();
         ctx.strokeStyle = 'rgba(' + rp.rgb + ', ' + alpha.toFixed(2) + ')';
-        ctx.lineWidth = 5 * (1 - prog) + 1.5;
-        roundRect(
-          ctx,
-          envelope.x - prog * 36,
-          envelope.y - prog * 28,
-          envelope.w + prog * 72,
-          envelope.h + prog * 56,
-          24 + prog * 14
-        );
+        ctx.lineWidth = 4.5 * (1 - prog) + 1.2;
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, radius, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      const isPressed = Boolean(press && !press.moved);
-      showEnvelope(ctx, envelope, sel, 0, isPressed);
-
+      // 4. 底部紧凑配色指示胶囊 + 6 色点（严格在安全区内居中）
       const pillW = badge.w;
       const pillH = badge.h;
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
-      roundRect(ctx, badge.x, badge.y, pillW, pillH, 22);
+      ctx.fillStyle = 'rgba(10, 12, 22, 0.56)';
+      roundRect(ctx, badge.x, badge.y, pillW, pillH, pillH / 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(' + sel.palette.auraRgb + ', 0.45)';
-      ctx.lineWidth = 1.6;
-      roundRect(ctx, badge.x, badge.y, pillW, pillH, 22);
+      ctx.strokeStyle = 'rgba(' + sel.palette.auraRgb + ', 0.48)';
+      ctx.lineWidth = 1.5;
+      roundRect(ctx, badge.x, badge.y, pillW, pillH, pillH / 2);
       ctx.stroke();
 
-      const badgeText = 'To: ' + sel.name.label + ' · ' + sel.palette.label;
-      ctx.font = Math.max(22, Math.round(26 * k)) + 'px ' + font;
-      const dotR = 8;
-      const dotGapPx = 12;
-      const maxTextW = Math.max(40, pillW - 52);
+      const paletteName = sel.palette.name || sel.palette.label;
+      const badgeText = paletteName + ' · 轻触切换配色';
+      ctx.font = Math.max(20, Math.round(23 * k)) + 'px ' + font;
+      const dotR = 7;
+      const dotGapPx = 11;
+      const maxTextW = Math.max(40, pillW - 48);
       const measuredW = Math.min(maxTextW, ctx.measureText(badgeText).width);
       const groupW = dotR * 2 + dotGapPx + measuredW;
       const groupLeft = cx - groupW / 2;
@@ -313,13 +366,13 @@ export function createScene() {
         const dx = startX + i * dotGap;
         ctx.fillStyle = pal.primary;
         ctx.beginPath();
-        ctx.arc(dx, dotsY, active ? 8.5 : 5, 0, Math.PI * 2);
+        ctx.arc(dx, dotsY, active ? 7.5 : 4.5, 0, Math.PI * 2);
         ctx.fill();
         if (active) {
           ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
-          ctx.arc(dx, dotsY, 12, 0, Math.PI * 2);
+          ctx.arc(dx, dotsY, 11, 0, Math.PI * 2);
           ctx.stroke();
         }
       }
