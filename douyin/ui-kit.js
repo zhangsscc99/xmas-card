@@ -38,6 +38,48 @@ export function rectInsideBox(rect, box) {
   );
 }
 
+// Feed 与详情页共用的物理中轴居中规则：
+// 绝不向安全区较宽一侧偏移中轴，而是以 canvasWidth / 2 为固定对称轴，
+// 通过对称留边/缩宽避让左右不对称的宿主安全区与右侧互动控件。
+export function centerSafeBox(box, canvasWidth) {
+  const fullW = Number.isFinite(canvasWidth) && canvasWidth > 0
+    ? canvasWidth
+    : Number.isFinite(box?.canvasWidth) && box.canvasWidth > 0
+      ? box.canvasWidth
+      : null;
+
+  if (fullW) {
+    const screenCx = fullW / 2;
+    const halfW = Math.min(screenCx - box.left, box.right - screenCx);
+    if (halfW > 0) {
+      const left = screenCx - halfW;
+      const right = screenCx + halfW;
+      return {
+        left,
+        top: box.top,
+        right,
+        bottom: box.bottom,
+        width: right - left,
+        height: box.bottom - box.top,
+        cx: screenCx,
+        canvasWidth: fullW,
+      };
+    }
+  }
+
+  const cx = (box.left + box.right) / 2;
+  return {
+    left: box.left,
+    top: box.top,
+    right: box.right,
+    bottom: box.bottom,
+    width: box.right - box.left,
+    height: box.bottom - box.top,
+    cx,
+    canvasWidth: fullW || box.right - box.left,
+  };
+}
+
 export function drawStar4(ctx, cx, cy, size, color, alpha) {
   const s = size;
   const inner = s * 0.22;

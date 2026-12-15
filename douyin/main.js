@@ -18,6 +18,7 @@ import {
 } from './card-data.js';
 import { loadAllBundledFonts, getUiFontStack } from './fonts.js';
 import { resolveSceneForLifecycle } from './url-entry.js';
+import { centerSafeBox } from './ui-kit.js';
 
 const ready = dy.deferFeedReady();
 
@@ -82,7 +83,11 @@ function layoutBox() {
   const detail = wanted === 'detail';
   const right = detail ? 2 * window.innerWidth : W;
   const bottom = detail ? 2 * window.innerHeight : H;
-  if (!snapshot) return detail ? { left: 0, top: 0, right, bottom } : FALLBACK;
+  if (!snapshot) {
+    return detail
+      ? { left: 0, top: 0, right, bottom, canvasWidth: right, canvasHeight: bottom }
+      : { ...FALLBACK, canvasWidth: right, canvasHeight: bottom };
+  }
   const safe = designRect(snapshot.safeArea);
   let candidates = [{
     left: Math.max(0, safe.left),
@@ -108,9 +113,10 @@ function layoutBox() {
       })
       .filter(usable);
   });
-  return candidates.reduce(function (best, r) {
-    return !best || (r.right - r.left) * (r.bottom - r.top) > (best.right - best.left) * (best.bottom - best.top) ? r : best;
+  const best = candidates.reduce(function (acc, r) {
+    return !acc || (r.right - r.left) * (r.bottom - r.top) > (acc.right - acc.left) * (acc.bottom - acc.top) ? r : acc;
   }, null);
+  return best ? { ...best, canvasWidth: right, canvasHeight: bottom } : null;
 }
 
 // ---------------- 共享云存档与状态 ----------------
@@ -191,17 +197,19 @@ function render() {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   if (wanted !== 'detail' || activeName === wanted || !box) return;
+  const centered = centerSafeBox(box, box.canvasWidth);
   app.applyDesignTransform(ctx);
   ctx.fillStyle = '#0d091c';
-  ctx.fillRect(box.left, box.bottom - MIN_HIT, box.right - box.left, MIN_HIT);
+  ctx.fillRect(centered.left, centered.bottom - MIN_HIT, centered.width, MIN_HIT);
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '28px ' + font;
   ctx.fillText(
     loadFailed ? '详情加载失败，点此重试' : '正在加载圣诞树贺卡…',
-    (box.left + box.right) / 2,
-    box.bottom - MIN_HIT / 2
+    centered.cx,
+    centered.bottom - MIN_HIT / 2,
+    centered.width - 16
   );
 }
 
@@ -270,7 +278,8 @@ function relayout(sizeChanged) {
   const nextBox = layoutBox();
   const sameBox = nextBox === box || (nextBox && box &&
     nextBox.left === box.left && nextBox.top === box.top &&
-    nextBox.right === box.right && nextBox.bottom === box.bottom);
+    nextBox.right === box.right && nextBox.bottom === box.bottom &&
+    nextBox.canvasWidth === box.canvasWidth && nextBox.canvasHeight === box.canvasHeight);
   if (!sizeChanged && sameBox) return;
   box = nextBox;
   if (active && typeof active.onLayout === 'function') active.onLayout(sizeChanged);

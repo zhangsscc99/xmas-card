@@ -7,19 +7,39 @@ import {
   cardState,
   getGreetingsByGroup,
 } from './card-data.js';
+import { centerSafeBox } from './ui-kit.js';
 
-export function detailArea(box) {
-  const left = Math.ceil(box.left / 2),
-    y = Math.ceil(box.top / 2);
-  const width = Math.floor(box.right / 2) - left,
-    h = Math.floor(box.bottom / 2) - y;
+// 复用与 Feed 相同的 centerSafeBox 物理中轴居中规则：
+// 详情页三态构图区域始终对齐物理画布宽度 / 2，右侧避让区只做对称缩宽，绝不偏移中轴。
+export function detailArea(box, canvasWidth) {
+  const fallbackW =
+    typeof window !== 'undefined' && Number.isFinite(window.innerWidth) && window.innerWidth > 0
+      ? 2 * window.innerWidth
+      : 780;
+  const designW =
+    Number.isFinite(canvasWidth) && canvasWidth > 0
+      ? canvasWidth
+      : Number.isFinite(box?.canvasWidth) && box.canvasWidth > 0
+        ? box.canvasWidth
+        : fallbackW;
+  const centered = centerSafeBox(box, designW);
+  const left = Math.ceil(centered.left / 2);
+  const right = Math.floor(centered.right / 2);
+  const y = Math.ceil(centered.top / 2);
+  const h = Math.floor(centered.bottom / 2) - y;
+  const screenCxCss = designW / 4;
+  const maxHalfCss = Math.min(screenCxCss - left, right - screenCxCss);
+  const symW = maxHalfCss > 0 ? Math.floor(maxHalfCss * 2) : right - left;
   // 与 shared/card-layout 的宽屏舞台一致。
-  const w = width / h > 0.65 ? Math.round(h * 0.54) : width;
-  return { x: left + Math.round((width - w) / 2), y, w, h };
+  const w = symW / h > 0.65 ? Math.round(h * 0.54) : symW;
+  const rawX =
+    maxHalfCss > 0 ? Math.round(screenCxCss - w / 2) : left + Math.round((right - left - w) / 2);
+  const x = Math.max(left, Math.min(rawX, right - w));
+  return { x, y, w, h };
 }
 
 export function computeDetailLayout(box, phase, opts = {}) {
-  const area = detailArea(box);
+  const area = detailArea(box, opts.canvasWidth);
   const controls = [],
     hitRects = [];
   const { w, h } = area;
