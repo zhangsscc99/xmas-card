@@ -1,8 +1,6 @@
 // 详情三态共用 CSS 像素区域。只在输入边界与宿主的 2 倍设计单位互转。
 import {
-  NAME_CHARS,
   NAMES,
-  SEPARATOR,
   BLESSING_GROUPS,
   GREETING_PAGE_SIZE,
   CARD_FONTS,
@@ -104,78 +102,145 @@ export function computeDetailLayout(box, phase, opts = {}) {
     y += 21;
     let start = y;
     y += 32;
-    row('name', 47.1875);
+    result.nameDisplay = { x, y, w: width, h: 47.1875 };
     y += 47.1875;
-    y += 6;
-    const railH = 44;
-    const chipGap = 4;
-    const groupGap = 12;
+    y += 8;
+    const gridStartY = y;
+    const rowH = 44;
+    const colGap = width >= 300 ? 5 : 4;
+    const intraRowGap = 5;
+    const groupRowGap = 10;
+    const inlineGroupGap = width >= 300 ? 14 : 12;
+    const maxCols = Math.max(1, Math.floor((width + colGap) / (44 + colGap)));
     const chips = [];
     const dividers = [];
-    let cursorX = 0;
-    for (let i = 0; i < NAMES.length; i++) {
-      const entry = NAMES[i];
-      if (i > 0) {
-        if (entry.group !== NAMES[i - 1].group) {
-          dividers.push({
-            x: cursorX + groupGap / 2,
-            y: y + 13,
-            h: 14,
-            beforeGroup: entry.group,
-          });
-          cursorX += groupGap;
-        } else {
-          cursorX += chipGap;
-        }
+    const rows = [];
+
+    function indicesOf(groupId) {
+      const list = [];
+      for (let i = 0; i < NAMES.length; i++) {
+        if (NAMES[i].group === groupId) list.push(i);
       }
-      const charCount = Array.from(entry.label).length;
-      const chipW = entry.id === 'ta' ? 32 : charCount >= 3 ? 43 : 33;
-      chips.push({
-        index: i,
-        id: entry.id,
-        label: entry.label,
-        group: entry.group,
-        x: cursorX,
-        y: y + 3,
-        w: chipW,
-        h: 34,
-      });
-      cursorX += chipW;
+      return list;
     }
-    const contentW = cursorX;
-    const maxChipScroll = Math.max(0, contentW - width);
-    const chipScroll = Math.min(maxChipScroll, Math.max(0, opts.chipScroll || 0));
-    const rail = control('titleRail', x, y, width, railH);
-    result.titleRail = {
-      x,
-      y,
-      w: width,
-      h: railH,
-      scroll: chipScroll,
-      maxScroll: maxChipScroll,
-      contentW,
-      chips: chips.map((c) => {
-        const screenX = x + c.x - chipScroll;
-        const visLeft = Math.max(x, screenX);
-        const visRight = Math.min(x + width, screenX + c.w);
-        return {
-          ...c,
-          screenX,
-          visibleW: Math.max(0, visRight - visLeft),
-          visible: visRight > visLeft + 2,
-          fullyVisible: screenX >= x - 0.5 && screenX + c.w <= x + width + 0.5,
+
+    function addUniformRow(indices) {
+      const cellW = (width - (indices.length - 1) * colGap) / indices.length;
+      const rowItems = [];
+      const rowIdx = rows.length;
+      for (let col = 0; col < indices.length; col++) {
+        const idx = indices[col];
+        const cx = x + col * (cellW + colGap);
+        const ctrl = control('title', cx, y, cellW, rowH, idx);
+        const entry = NAMES[idx];
+        const info = {
+          index: idx,
+          id: entry.id,
+          label: entry.label,
+          group: entry.group,
+          row: rowIdx,
+          col,
+          x: cx,
+          y,
+          w: cellW,
+          h: rowH,
+          control: ctrl,
         };
-      }),
-      dividers,
-      control: rail,
-    };
-    y += railH;
-    if (opts.nameOpen) {
-      y += 6;
-      grid('letter', [...NAME_CHARS, SEPARATOR], 6, 44, 5);
-      grid('nameAction', ['删一字', '清空', '完成'], 3, 44, 5);
-      y -= 5;
+        chips.push(info);
+        rowItems.push(info);
+      }
+      rows.push(rowItems);
+      y += rowH;
     }
+
+    function addGroupBand(indices, preferredCols) {
+      const cols = Math.min(preferredCols, maxCols);
+      const rowCount = Math.ceil(indices.length / cols);
+      const perRow = Math.ceil(indices.length / rowCount);
+      for (let offset = 0; offset < indices.length; offset += perRow) {
+        if (offset > 0) y += intraRowGap;
+        addUniformRow(indices.slice(offset, offset + perRow));
+      }
+    }
+
+    function addHorizontalDivider(beforeGroup) {
+      dividers.push({
+        orientation: 'h',
+        x: x + 6,
+        y: y + groupRowGap / 2,
+        w: width - 12,
+        beforeGroup,
+      });
+      y += groupRowGap;
+    }
+
+    // 5 个分组：伴侣(6) / 家人(8) / 男生朋友(4) / 女生朋友(3) + 通用(TA 1)
+    addGroupBand(indicesOf('partner'), 6);
+    addHorizontalDivider('family');
+    addGroupBand(indicesOf('family'), 4);
+    addHorizontalDivider('male_friend');
+    addGroupBand(indicesOf('male_friend'), 4);
+    addHorizontalDivider('female_friend');
+
+    const femaleIndices = indicesOf('female_friend');
+    const generalIndices = indicesOf('general');
+    const combined = [...femaleIndices, ...generalIndices];
+    const combinedCellW = (width - (combined.length - 2) * colGap - inlineGroupGap) / combined.length;
+    if (combinedCellW >= 44) {
+      const rowItems = [];
+      const rowIdx = rows.length;
+      let cursorX = x;
+      for (let col = 0; col < combined.length; col++) {
+        if (col === femaleIndices.length) {
+          dividers.push({
+            orientation: 'v',
+            x: cursorX + inlineGroupGap / 2,
+            y: y + 10,
+            h: rowH - 20,
+            beforeGroup: 'general',
+          });
+          cursorX += inlineGroupGap;
+        } else if (col > 0) {
+          cursorX += colGap;
+        }
+        const idx = combined[col];
+        const ctrl = control('title', cursorX, y, combinedCellW, rowH, idx);
+        const entry = NAMES[idx];
+        const info = {
+          index: idx,
+          id: entry.id,
+          label: entry.label,
+          group: entry.group,
+          row: rowIdx,
+          col,
+          x: cursorX,
+          y,
+          w: combinedCellW,
+          h: rowH,
+          control: ctrl,
+        };
+        chips.push(info);
+        rowItems.push(info);
+        cursorX += combinedCellW;
+      }
+      rows.push(rowItems);
+      y += rowH;
+    } else {
+      addGroupBand(femaleIndices, 3);
+      addHorizontalDivider('general');
+      addGroupBand(generalIndices, 1);
+    }
+
+    result.titleGrid = {
+      x,
+      y: gridStartY,
+      w: width,
+      h: y - gridStartY,
+      rowCount: rows.length,
+      rows,
+      chips,
+      dividers,
+    };
     section('name', start);
 
     start = y += 16;
@@ -264,17 +329,4 @@ export function computeDetailLayout(box, phase, opts = {}) {
     });
   }
   return result;
-}
-
-export function findTitleChipAt(titleRail, areaX) {
-  if (!titleRail) return null;
-  if (areaX < titleRail.x || areaX > titleRail.x + titleRail.w) return null;
-  const localX = areaX - titleRail.x + titleRail.scroll;
-  for (const chip of titleRail.chips) {
-    if (localX >= chip.x && localX <= chip.x + chip.w) return chip;
-  }
-  for (const chip of titleRail.chips) {
-    if (localX >= chip.x - 2 && localX <= chip.x + chip.w + 2) return chip;
-  }
-  return null;
 }

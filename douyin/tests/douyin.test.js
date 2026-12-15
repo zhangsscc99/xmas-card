@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import * as cardData from '../card-data.js';
 import {
   NAMES,
   NAME_GROUPS,
@@ -28,7 +29,7 @@ import {
   getCustomHex,
   selectGreeting,
   selectFont,
-  NAME_CHARS, SEPARATOR, validName, appendNameChar, selectComposedName, CARD_FONTS,
+  CARD_FONTS,
   generateCard,
   closeEnvelope,
   startOpenEnvelope,
@@ -61,14 +62,13 @@ import {
   computeCardLayout,
   drawHorizontalTextOnCanvas,
 } from '../shared/card-layout.js';
-import { rectsOverlap, rectInsideBox } from '../ui-kit.js';
+import { inside, rectsOverlap, rectInsideBox } from '../ui-kit.js';
 import { buildTreeModel, renderTreeCanvas } from '../shared/tree-renderer.js';
 import { showBackdrop, renderCardLayer, showCard } from '../stage.js';
 import { showEnvelope, envelopeAssets } from '../envelope-frames.js';
 import { clampText } from '../../web/assets/url-state.js';
 import { createScene as createFeedScene, computeFeedLayout } from '../scenes/feed.js';
 import { createScene as createDetailScene, computeDetailLayout, CLEAN_FADE_DURATION } from '../scenes/detail.js';
-import { findTitleChipAt } from '../detail-layout.js';
 import { paintForm } from '../detail-paint.js';
 import { resolveSceneForLifecycle } from '../url-entry.js';
 import { createCanvas, GlobalFonts, Image } from '@napi-rs/canvas';
@@ -302,9 +302,8 @@ test('42 句祝福语池子完整性（中 32 / 英 10 / 全部 <=16 字）& 随
   }
   assert.deepEqual([...missingUi], [], `StarlightSans-Subset.ttf 缺少界面字符: ${[...missingUi].join('')}`);
 
-  // 校验 32 句中文祝福 + 6 名字 + 3 手写字体名在 3 款中文手写 TTF 中 100% 覆盖
+  // 校验 32 句中文祝福 + 22 称谓 + 3 手写字体名在 3 款中文手写 TTF 中 100% 覆盖
   const hwZhChars = new Set(Array.from('，。、；：！？圣诞快乐'));
-  for (const c of [...NAME_CHARS, SEPARATOR]) hwZhChars.add(c);
   for (const n of NAMES) for (const c of Array.from(n.label)) hwZhChars.add(c);
   for (const g of zhList) for (const c of Array.from(g.full)) hwZhChars.add(c);
   for (const f of HANDWRITE_FONTS) for (const c of Array.from(f.name)) hwZhChars.add(c);
@@ -863,7 +862,7 @@ test('全部命中区 >= 88×88、互不重叠且严格位于安全区内（覆�
     }
 
     const states = [{phase:'tree'}, {phase:'envelope'}, {phase:'select'},
-      {phase:'select', nameOpen:true}, {phase:'select',customColorOpen:true}];
+      {phase:'select', customColorOpen:true}];
     for (const g of BLESSING_GROUPS) for (let page=0; page<getGroupPageCount(g.id); page++) {
       states.push({ phase:'select', blessingOpen:true, greetingGroup:g.id, greetingPage:page });
     }
@@ -965,61 +964,70 @@ test('三态画布共用安全区，重排后树占宽 94±3%、偏心 ≤1%，�
   }
 });
 
-test('点字拼名字只接受白名单中的 1–3 位，枚举组合、校验分隔符与云档', () => {
-  assert.ok(NAME_CHARS.length>=16 && NAME_CHARS.length<=24);
-  assert.equal(NAMES.length,22);
-  const names = new Set();
-  const options = [...NAME_CHARS,SEPARATOR];
-  function walk(draft) {
-    if (validName(draft)) {
-      assert.ok(selectComposedName(draft));
-      names.add(getSelection().name.label);
-      assert.equal(getSelection().name.label,draft);
-    }
-    if (draft.length===3) {
-      for (const c of options) assert.equal(appendNameChar(draft,c),draft);
-      return;
-    }
-    for (const c of options) {
-      const next = appendNameChar(draft,c);
-      if (next!==draft) walk(next);
-    }
+test('彻底移除「点字拼名字」入口、字表、控制条与相关死代码，旧拼名云档平滑回退至 TA', () => {
+  // 1. 模块导出与状态不包含任何拼名字常量、函数或状态字段
+  for (const sym of ['NAME_CHARS', 'SEPARATOR', 'validName', 'appendNameChar', 'selectComposedName']) {
+    assert.equal(sym in cardData, false, `card-data.js 不应再导出 ${sym}`);
   }
-  walk('');
-  assert.ok(names.size>=100);
-  assert.equal(names.size,8820);
-  for (const bad of ['', '安晴雪明','·晴','雪·','安··','a','额外字','小满','阿星','林溪','知意','晚风','挚友']) assert.equal(selectComposedName(bad),false);
-  const { tap, scene } = detailHost(PHONE);
-  tap('name');
-  for (const c of '安晴') tap('letter',c);
-  assert.equal(getSelection().name.label,'安晴');
-  tap('nameAction','清空');
-  for (const c of '夏·宁冬') tap('letter',c);
-  tap('nameAction','完成');
-  const record = exportProgressSnapshot();
-  selectName(0);
-  restoreProgressSnapshot(record);
-  assert.equal(getSelection().name.label,'夏·宁');
-  assert.equal(generateCard().card.name,'夏·宁');
+  assert.equal('composedName' in cardState, false, 'cardState 不应再保留 composedName');
+
+  // 2. 运行时源码 grep 检查：零拼名字入口/字表/控制条/≤3字限制文案残留
+  const runtimeFiles = [
+    'card-data.js',
+    'detail-layout.js',
+    'detail-paint.js',
+    'fonts.js',
+    'main.js',
+    'stage.js',
+    'ui-kit.js',
+    path.join('scenes', 'feed.js'),
+    path.join('scenes', 'detail.js'),
+  ];
+  const forbiddenPattern =
+    /NAME_CHARS|SEPARATOR|validName|appendNameChar|selectComposedName|composedName|nameOpen|nameAction|点字拼名字|删一字|清空|完成|点选 1 至 3 字|中点后再选一字|请点选名字|≤3\s*字|['"]\/3['"]/;
+  for (const rel of runtimeFiles) {
+    const src = fs.readFileSync(path.join(DOUYIN_DIR, rel), 'utf8');
+    assert.equal(forbiddenPattern.test(src), false, `${rel} 仍残留拼名字相关代码或文案`);
+  }
+
+  // 3. 布局与命中区中不存在拼名字入口/字表/控制条
+  const ly = computeDetailLayout(PHONE, 'select');
+  for (const bannedId of ['name', 'quick', 'letter', 'nameAction', 'titleRail']) {
+    assert.equal(ly.controls.some((c) => c.id === bannedId), false, `controls 不应包含 ${bannedId}`);
+    assert.equal(ly.hitRects.some((h) => h.id === bannedId), false, `hitRects 不应包含 ${bannedId}`);
+  }
+
+  // 4. 云档往返：有效称谓正常恢复，历史拼名/非法云档回退至默认 TA
   resetToSelect();
-  restoreProgressSnapshot({...record, generatedCount:cardState.generatedCount, nameId:'chars-非法'});
-  assert.equal(getSelection().name.label,'TA');
-  scene.unmount();
+  selectName(NAMES.findIndex((n) => n.id === 'guimi'));
+  const record = exportProgressSnapshot();
+  assert.equal(record.nameId, 'guimi');
+  selectName(DEFAULT_NAME_INDEX);
+  restoreProgressSnapshot(record);
+  assert.equal(getSelection().name.label, '闺蜜');
+  assert.equal(generateCard().card.name, '闺蜜');
+  resetToSelect();
+  for (const legacyId of ['chars-夏·宁', 'chars-非法', 'xiaoman', 'unknown']) {
+    restoreProgressSnapshot({ ...record, generatedCount: cardState.generatedCount, nameId: legacyId });
+    assert.equal(getSelection().name.id, 'ta', `旧云档 ${legacyId} 应回退至 TA`);
+    assert.equal(getSelection().name.label, 'TA');
+  }
 });
 
 test('单页滚动经过控件不误触，字段顺序与网页相同，封存、开合、重做保留选择', () => {
   const { scene, pointer, tap, hit } = detailHost(PHONE);
   const ly = scene.layout();
   assert.deepEqual(Object.keys(ly.sections),['header','name','palette','font','blessing','generate']);
+  assert.equal(ly.controls.filter(r=>r.id==='title').length,22);
   assert.equal(ly.controls.filter(r=>r.id==='palette').length,6);
   assert.equal(ly.controls.filter(r=>r.id==='font').length,9);
   assert.equal(ly.controls.filter(r=>r.id==='generate').length,1);
-  assert.equal(ly.maxScroll,314.8125);
+  assert.equal(ly.maxScroll,527.8125);
   const p = hit('font',1);
   const before = cardState.fontIndex;
   pointer('down',p);
-  pointer('move',{...p,y:p.y-780});
-  pointer('up',{...p,y:p.y-780});
+  pointer('move',{...p,y:p.y-1200});
+  pointer('up',{...p,y:p.y-1200});
   assert.equal(scene.layout().scroll,ly.maxScroll);
   assert.equal(before,cardState.fontIndex);
   tap('font',2);
@@ -1038,14 +1046,14 @@ test('单页滚动经过控件不误触，字段顺序与网页相同，封存�
   scene.unmount();
 });
 
-test('九种贺卡字体与三个英文搭档，随包 TTF 全集 ≤ 1 MB，所有可拼字和祝福无缺字', () => {
+test('九种贺卡字体与三个英文搭档，随包 TTF 全集 ≤ 1 MB，所有称谓和祝福无缺字', () => {
   assert.deepEqual(CARD_FONTS.map(f=>f.id),['longcang','yozai','mashanzheng','wenkai','serif','sans','kuaile','zhimang','smiley']);
   const files = fs.readdirSync(path.join(DOUYIN_DIR,'fonts')).filter(f=>f.endsWith('.ttf'));
   assert.deepEqual(files.sort(),BUNDLED_FONTS.map(f=>path.basename(f.path)).sort());
   assert.equal(files.length,12);
   const bytes = files.reduce((n,f)=>n+fs.statSync(path.join(DOUYIN_DIR,'fonts',f)).size,0);
   assert.ok(bytes<=1000000, String(bytes));
-  const chars = new Set([...NAME_CHARS,SEPARATOR,...NAMES.map(n=>n.label).join(''),
+  const chars = new Set([...NAMES.map(n=>n.label).join(''),
     ...GREETINGS.filter(g=>g.lang==='zh').map(g=>g.full).join('')]);
   for (const f of CARD_FONTS) {
     const { chars:cmap } = readTtfTablesAndCmap(path.join(DOUYIN_DIR,f.path));
@@ -1409,15 +1417,11 @@ test('称谓清单精确 22 个、5 分组顺序完全一致、通用栏仅 TA�
   assert.equal(getSelection().name.label, 'TA', '默认名字必须为中性称谓 TA');
 });
 
-test('彻底删除 6 个预设人名（小满/阿星/林溪/知意/晚风/挚友），名字区与字表零出现', () => {
+test('彻底删除 6 个预设人名（小满/阿星/林溪/知意/晚风/挚友），名字区与运行时代码零出现', () => {
   const banned = ['小满', '阿星', '林溪', '知意', '晚风', '挚友'];
   const allLabels = NAMES.map((n) => n.label);
-  const charTable = NAME_CHARS.join('');
   for (const oldName of banned) {
     assert.equal(allLabels.includes(oldName), false, `称谓清单不得包含旧人名 ${oldName}`);
-    assert.equal(charTable.includes(oldName), false, `字表不得出现旧人名 ${oldName}`);
-    assert.equal(validName(oldName), false, `validName 不应接受已删旧人名 ${oldName}`);
-    assert.equal(selectComposedName(oldName), false, `selectComposedName 不应接受已删旧人名 ${oldName}`);
   }
   const runtimeFiles = [
     'card-data.js',
@@ -1438,8 +1442,19 @@ test('彻底删除 6 个预设人名（小满/阿星/林溪/知意/晚风/挚友
   }
 });
 
-test('逐个点选 22 个称谓 chip：名字框显示同步、计数 n/3 正确、预览同步', () => {
+test('22 个称谓在默认视口内全部可见且可点：逐个点选同步名字框、计数与预览，无 ≤3 字拼名文案', () => {
   selectName(DEFAULT_NAME_INDEX);
+
+  // 在默认手机视口（390×844）与模拟器标准安全区（316×716）下，scroll=0 时 22 个称谓全部可见可点
+  for (const [label, box] of [['PHONE', PHONE], ['SIM', SIM]]) {
+    const ly = computeDetailLayout(box, 'select', { scroll: 0 });
+    const titleHits = ly.hitRects.filter((h) => h.id === 'title');
+    assert.equal(titleHits.length, 22, `[${label}] 默认视口 scroll=0 下应有 22 个可点称谓`);
+    for (const chip of ly.titleGrid.chips) {
+      assert.ok(chip.y >= 0 && chip.y + chip.h <= ly.area.h, `[${label}] 称谓 ${chip.label} 未在默认视口内`);
+    }
+  }
+
   const { scene, pointer } = detailHost(PHONE);
 
   function capturePaintedStrings() {
@@ -1450,154 +1465,141 @@ test('逐个点选 22 个称谓 chip：名字框显示同步、计数 n/3 正确
       texts.push(String(str));
       return origFillText(str, ...rest);
     };
-    paintForm(realCtx, scene.layout(), getSelection(), { nameOpen: false, blessingOpen: false, draft: '', replace: true }, 'sans-serif');
+    paintForm(realCtx, scene.layout(), getSelection(), { blessingOpen: false }, 'sans-serif');
     return texts;
   }
 
+  // 初始默认 TA，且零拼名限制文案
+  const initPainted = capturePaintedStrings();
+  assert.ok(initPainted.includes('TA'), '默认名字框应绘出 TA');
+  assert.ok(initPainted.includes('已选 22/22'), '默认计数应为 已选 22/22');
+  for (const t of initPainted) {
+    assert.equal(/\/3|≤3|1\s*至\s*3|点字拼名字|删一字|清空|完成|请点选名字/.test(t), false, `不应出现拼名限制文案: ${t}`);
+  }
+
+  // 不滚动，直接在默认视口逐个点选全部 22 个称谓
   for (let i = 0; i < NAMES.length; i++) {
     const target = NAMES[i];
-    let ly = scene.layout();
-    let chip = ly.titleRail.chips[i];
-    // 将目标称谓横滑入可见区中央
-    const desiredScroll = Math.max(
-      0,
-      Math.min(ly.titleRail.maxScroll, chip.x + chip.w / 2 - ly.titleRail.w / 2),
-    );
-    scene.scrollChipsBy(desiredScroll - ly.titleRail.scroll);
-    ly = scene.layout();
-    chip = ly.titleRail.chips[i];
-    assert.equal(chip.fullyVisible, true, `称谓 ${target.label} 滚动后应完整可见`);
-
-    const tapAreaX = chip.screenX + chip.w / 2;
-    const tapAreaY = ly.titleRail.y + ly.titleRail.h / 2 - ly.scroll;
-    const p = { x: 2 * (ly.area.x + tapAreaX), y: 2 * (ly.area.y + tapAreaY) };
-    assert.equal(findTitleChipAt(ly.titleRail, tapAreaX)?.id, target.id);
+    const ly = scene.layout();
+    assert.equal(ly.scroll, 0, '点选 22 个称谓全程无需滚动');
+    const hit = ly.hitRects.find((h) => h.id === 'title' && h.item.value === i);
+    assert.ok(hit, `称谓 ${target.label} 应在默认视口命中区中`);
+    const p = { x: hit.rect.x + hit.rect.w / 2, y: hit.rect.y + hit.rect.h / 2 };
     pointer('down', p);
     pointer('up', p);
 
     const sel = getSelection();
     assert.equal(sel.name.id, target.id, `点选第 ${i + 1} 个称谓应命中 ${target.id}`);
     assert.equal(sel.name.label, target.label, `点选后名字应同步为 ${target.label}`);
-    assert.equal(cardState.composedName, '', '点选称谓后 composedName 应清空');
-    assert.equal(validName(target.label), true);
 
-    const expectedCount = Array.from(target.label).length + '/3';
+    const expectedCount = `已选 ${i + 1}/22`;
+    const groupLabel = NAME_GROUPS.find((g) => g.id === target.group).label;
     const painted = capturePaintedStrings();
     assert.ok(painted.includes(target.label), `画布名字框应绘出 ${target.label}`);
     assert.ok(painted.includes(expectedCount), `画布计数应为 ${expectedCount}（称谓 ${target.label}）`);
+    assert.ok(painted.includes(groupLabel), `只读名字框应展示分组标签 ${groupLabel}`);
     assert.ok(
       painted.some((t) => t.startsWith('To ' + target.label + ' · ')),
       `字体预览应同步显示 To ${target.label}`,
     );
+    for (const t of painted) {
+      assert.equal(/\/3|≤3|1\s*至\s*3|点字拼名字|删一字|清空|完成/.test(t), false, `点选 ${target.label} 后不应出现拼名文案: ${t}`);
+    }
   }
   scene.unmount();
 });
 
-test('称谓区一行横向滑动：首屏可见 8–10 个、手势拖到末尾可见 TA 且拖动不误触点选', () => {
+test('多行栅格布局：无需横滑、5 组行列分布清晰、组间分隔与竖向滚动不误触', () => {
   selectName(DEFAULT_NAME_INDEX);
   const { scene, pointer } = detailHost(PHONE);
-  const initLy = scene.layout();
-  const rail0 = initLy.titleRail;
-  assert.ok(rail0, '详情页默认态应直接存在称谓横滑条');
-  assert.equal(rail0.dividers.length, 4, '5 个分组间应有 4 条分隔提示');
+  const ly = scene.layout();
+  assert.equal('titleRail' in ly, false, '不应存在横滑称谓条 titleRail');
+  assert.equal('scrollChipsBy' in scene, false, '详情场景不应残留横滑方法 scrollChipsBy');
 
-  const initialVisible = rail0.chips.filter((c) => c.visible);
-  assert.ok(
-    initialVisible.length >= 8 && initialVisible.length <= 10,
-    `一屏可见称谓数量应在 8–10 之间，实测 ${initialVisible.length}`,
+  const tg = ly.titleGrid;
+  assert.ok(tg, '详情页默认态应直接存在多行称谓栅格 titleGrid');
+  assert.equal(tg.rowCount, 5, '默认视口下应为 5 行栅格');
+  assert.deepEqual(
+    tg.rows.map((row) => row.length),
+    [6, 4, 4, 4, 4],
+    '5 行分布应为 伴侣6 / 家人4+4 / 男生4 / 女生3+通用1',
   );
-  assert.equal(initialVisible[0].label, '老公');
-  assert.equal(rail0.chips[rail0.chips.length - 1].visible, false, '未滑动时末尾 TA 应在右侧屏外');
+  assert.equal(tg.dividers.length, 4, '5 个分组间应有 4 条分隔线（3 横 + 1 竖）');
+  assert.equal(tg.dividers.filter((d) => d.orientation === 'h').length, 3);
+  assert.equal(tg.dividers.filter((d) => d.orientation === 'v').length, 1);
 
-  // 模拟手指在称谓横滑条上多次向左拖动直至末尾
-  const railY = 2 * (initLy.area.y + rail0.y + rail0.h / 2 - initLy.scroll);
-  const startX = 2 * (initLy.area.x + rail0.x + rail0.w - 24);
-  const endX = 2 * (initLy.area.x + rail0.x + 24);
-  for (let step = 0; step < 3; step++) {
-    pointer('down', { x: startX, y: railY });
-    pointer('move', { x: endX, y: railY });
-    pointer('up', { x: endX, y: railY });
-  }
-  assert.equal(getSelection().name.label, 'TA', '横向拖动浏览称谓不得误触改名');
-
-  const endLy = scene.layout();
-  assert.equal(endLy.titleRail.scroll, endLy.titleRail.maxScroll, '拖动后应滑到末尾');
-  const endVisible = endLy.titleRail.chips.filter((c) => c.visible);
-  const endGroups = new Set(endVisible.map((c) => c.group));
-  assert.ok(endGroups.has('male_friend') && endGroups.has('female_friend') && endGroups.has('general'), '滑到末尾可见区应包含后续分组');
-  const taChip = endLy.titleRail.chips[endLy.titleRail.chips.length - 1];
-  assert.equal(taChip.label, 'TA');
-  assert.equal(taChip.fullyVisible, true, '滑到末尾必须完整可见 TA');
-
-  // 在称谓横条上竖向拖动应滚动整页而不误触改名或横滑
-  const chipScrollBefore = endLy.titleRail.scroll;
-  const midX = 2 * (endLy.area.x + endLy.titleRail.x + endLy.titleRail.w / 2);
-  pointer('down', { x: midX, y: railY });
-  pointer('move', { x: midX, y: railY - 220 });
-  pointer('up', { x: midX, y: railY - 220 });
+  // 在称谓栅格上竖向拖动应滚动表单页面，且不误触点选称谓
+  const firstHit = ly.hitRects.find((h) => h.id === 'title' && h.item.value === 0);
+  const start = { x: firstHit.rect.x + firstHit.rect.w / 2, y: firstHit.rect.y + firstHit.rect.h / 2 };
+  pointer('down', start);
+  pointer('move', { x: start.x, y: start.y - 220 });
+  pointer('up', { x: start.x, y: start.y - 220 });
   assert.ok(scene.layout().scroll > 0, '竖向拖动应滚动表单页面');
-  assert.equal(scene.layout().titleRail.scroll, chipScrollBefore, '竖向拖动不应改变横滑位置');
   assert.equal(getSelection().name.label, 'TA', '竖向拖动不得误触点选称谓');
   scene.unmount();
 });
 
-test('名字区与网页版几何对齐及右侧避让区合规校验（实测数字）', () => {
+test('名字区新几何与以下各区新 y 坐标精确对齐及右侧避让区合规校验', () => {
   const ly = computeDetailLayout(PHONE, 'select');
-  // 标题区与名字区起点 y、名字输入框 y/h 与网页版严格 0px 偏差
+  // 标题区与名字区起点 y、只读名字框 y/h 与网页版严格 0px 偏差
   assert.equal(ly.sections.header.y, 18);
   assert.equal(ly.sections.header.h, 197.625);
-  assert.equal(ly.sections.name.y, 254.625, '名字区 y 必须与网页版 254.625px 保持 0px 偏差');
-  const nameInput = ly.controls.find((c) => c.id === 'name');
-  assert.equal(nameInput.y, 286.625, '名字输入框 y 与网页版 0px 偏差');
-  assert.equal(nameInput.h, 47.1875, '名字输入框高度与网页版 0px 偏差');
-  // 名字区高度 = 网页原 79.1875 + 6px 间距 + 44px 一行称谓横滑条 = 129.1875（+50.00px）
-  assert.equal(ly.sections.name.h, 129.1875);
-  assert.equal(ly.titleRail.y, 339.8125);
-  assert.equal(ly.titleRail.h, 44);
-  // 下方各分区自身高度与网页版保持 0px 偏差，整体均匀下移 50px
-  assert.equal(ly.sections.palette.y, 399.8125);
+  assert.equal(ly.sections.name.y, 254.625, '名字区起点 y 与网页版保持 0px 偏差');
+  assert.equal(ly.nameDisplay.y, 286.625, '只读名字框 y 与网页版 0px 偏差');
+  assert.equal(ly.nameDisplay.h, 47.1875, '只读名字框高度与网页版 0px 偏差');
+  // 名字区新高度 = 32(标题行) + 47.1875(只读框) + 8(间距) + 255(5行栅格) = 342.1875
+  assert.equal(ly.sections.name.h, 342.1875);
+  assert.equal(ly.titleGrid.y, 341.8125);
+  assert.equal(ly.titleGrid.h, 255);
+  // 下方各分区自身高度与网页版保持 0px 偏差，按原有间距(16/16/16/18)顺延不留空洞
+  assert.equal(ly.sections.palette.y, 612.8125);
   assert.equal(ly.sections.palette.h, 186);
-  assert.equal(ly.sections.font.y, 601.8125);
+  assert.equal(ly.sections.font.y, 814.8125);
   assert.equal(ly.sections.font.h, 296);
-  assert.equal(ly.sections.blessing.y, 913.8125);
+  assert.equal(ly.sections.blessing.y, 1126.8125);
   assert.equal(ly.sections.blessing.h, 126);
-  assert.equal(ly.sections.generate.y, 1057.8125);
+  assert.equal(ly.sections.generate.y, 1270.8125);
   assert.equal(ly.sections.generate.h, 52);
+  assert.equal(ly.sections.palette.y - (ly.sections.name.y + ly.sections.name.h), 16);
+  assert.equal(ly.sections.font.y - (ly.sections.palette.y + ly.sections.palette.h), 16);
+  assert.equal(ly.sections.blessing.y - (ly.sections.font.y + ly.sections.font.h), 16);
+  assert.equal(ly.sections.generate.y - (ly.sections.blessing.y + ly.sections.blessing.h), 18);
 
-  // 带右侧避让区（84pt）的安全区下，titleRail 命中区严格不越界、>= 88x88
+  // 带右侧避让区（84pt）的安全区下，全部 22 个称谓命中区均在默认视口可见、>= 88x88 且不进入避让区
   const rightAvoidBox = { left: 40, top: 224, right: 612, bottom: 1620 };
   const simLy = computeDetailLayout(rightAvoidBox, 'select');
-  const railHit = simLy.hitRects.find((h) => h.id === 'titleRail');
-  assert.ok(railHit, '安全区内应包含 titleRail 命中区');
-  assert.ok(railHit.rect.w >= MIN_HIT && railHit.rect.h >= MIN_HIT);
-  assert.ok(rectInsideBox(railHit.rect, rightAvoidBox), 'titleRail 命中区不得进入右侧避让区');
+  const titleHits = simLy.hitRects.filter((h) => h.id === 'title');
+  assert.equal(titleHits.length, 22, '右侧避让安全区内默认视口应完整包含全部 22 个称谓命中区');
+  for (const h of titleHits) {
+    assert.ok(h.rect.w >= MIN_HIT && h.rect.h >= MIN_HIT, `称谓 ${h.item.value} 命中区不足 88×88`);
+    assert.ok(rectInsideBox(h.rect, rightAvoidBox), `称谓 ${h.item.value} 命中区不得进入右侧避让区`);
+  }
 });
 
-test('点字拼名字保留 ≥100 组合并在称谓横条下方正常展开、与称谓一键切换互通', () => {
+test('名字框为纯只读展示：不可编辑、无命中区、点击不触发弹窗或状态变更', () => {
   selectName(DEFAULT_NAME_INDEX);
-  const { scene, tap, pointer } = detailHost(PHONE);
-  tap('name');
-  const openLy = scene.layout();
-  assert.equal(openLy.controls.some((c) => c.id === 'quick'), false, '展开拼字区不得再出现旧预设人名格');
-  assert.equal(openLy.controls.filter((c) => c.id === 'letter').length, NAME_CHARS.length + 1);
-  assert.equal(openLy.controls.filter((c) => c.id === 'nameAction').length, 3);
-  assert.ok(openLy.titleRail, '展开拼字区时称谓横滑条仍可直接点选');
-
-  // 拼字 3 位含中点
-  for (const ch of '安·晴') tap('letter', ch);
-  assert.equal(getSelection().name.label, '安·晴');
-  // 拼字态下直接点称谓 chip 立即填入称谓
+  const { scene, pointer } = detailHost(PHONE);
   const ly = scene.layout();
-  const firstChip = ly.titleRail.chips[0];
-  const p = {
-    x: 2 * (ly.area.x + firstChip.screenX + firstChip.w / 2),
-    y: 2 * (ly.area.y + ly.titleRail.y + ly.titleRail.h / 2 - ly.scroll),
-  };
-  pointer('down', p);
-  pointer('up', p);
-  assert.equal(getSelection().name.label, '老公');
-  tap('nameAction', '完成');
-  assert.equal(scene.layout().controls.some((c) => c.id === 'letter'), false, '点完成后应收起拼字区');
-  assert.equal(getSelection().name.label, '老公');
+  const nd = ly.nameDisplay;
+  assert.ok(nd, '应存在只读名字展示框 nameDisplay');
+  assert.equal(ly.controls.some((c) => c.id === 'name'), false, '只读名字框不应作为可交互控件');
+
+  const controlsBefore = ly.controls.length;
+  const probePoints = [
+    { x: 2 * (ly.area.x + nd.x + 24), y: 2 * (ly.area.y + nd.y + nd.h / 2) },
+    { x: 2 * (ly.area.x + nd.x + nd.w / 2), y: 2 * (ly.area.y + nd.y + nd.h / 2) },
+    { x: 2 * (ly.area.x + nd.x + nd.w - 24), y: 2 * (ly.area.y + nd.y + nd.h / 2) },
+  ];
+  for (const pt of probePoints) {
+    assert.equal(
+      ly.hitRects.some((h) => inside(pt, h.rect)),
+      false,
+      '只读名字框内部不得存在任何可点命中区',
+    );
+    pointer('down', pt);
+    pointer('up', pt);
+  }
+  assert.equal(getSelection().name.label, 'TA', '点击只读名字框不应改变默认称谓 TA');
+  assert.equal(scene.layout().controls.length, controlsBefore, '点击只读名字框不应展开任何面板或弹窗');
   scene.unmount();
 });

@@ -4,8 +4,6 @@ import {
   getSelection,
   getCurrentTreeSpec,
   selectName,
-  selectComposedName,
-  appendNameChar,
   selectPalette,
   setCustomColorHex,
   toggleCustomColorOpen,
@@ -27,7 +25,7 @@ import {
 import { inside } from '../ui-kit.js';
 import { showSky, showCard, burst } from '../stage.js';
 import { showEnvelope } from '../envelope-frames.js';
-import { computeDetailLayout, findTitleChipAt } from '../detail-layout.js';
+import { computeDetailLayout } from '../detail-layout.js';
 import { paintForm, paintNavigation } from '../detail-paint.js';
 export { computeDetailLayout };
 
@@ -52,11 +50,7 @@ export function createScene() {
   let time = 0;
   const ui = {
     scroll: 0,
-    chipScroll: 0,
-    nameOpen: false,
     blessingOpen: false,
-    draft: '',
-    replace: true,
     cleanMode: false,
     chromeAlpha: 1,
   };
@@ -68,21 +62,12 @@ export function createScene() {
       customColorOpen: state.customColorOpen,
     });
     ui.scroll = ly.scroll;
-    if (ly.titleRail) ui.chipScroll = ly.titleRail.scroll;
     return ly;
   }
 
   function scrollBy(delta) {
     if (state.phase !== 'select' || !app.box) return;
     ui.scroll = Math.max(0, Math.min(layout().maxScroll, ui.scroll + delta));
-    app.invalidate();
-  }
-
-  function scrollChipsBy(delta) {
-    if (state.phase !== 'select' || !app.box) return;
-    const rail = layout().titleRail;
-    if (!rail) return;
-    ui.chipScroll = Math.max(0, Math.min(rail.maxScroll, ui.chipScroll + delta));
     app.invalidate();
   }
 
@@ -96,33 +81,10 @@ export function createScene() {
     );
   }
 
-  function editDraft(value) {
-    ui.draft = value;
-    ui.replace = false;
-    selectComposedName(value);
-  }
-
   function activate({ id, value }) {
     switch (id) {
-      case 'name':
-        ui.nameOpen = !ui.nameOpen;
-        ui.draft = getSelection().name.label;
-        ui.replace = true;
-        reveal('name');
-        break;
       case 'title':
         selectName(value);
-        ui.draft = getSelection().name.label;
-        ui.replace = true;
-        break;
-      case 'letter':
-        if (value !== '·' || ui.draft.length === 1)
-          editDraft(appendNameChar(ui.replace && value !== '·' ? '' : ui.draft, value));
-        break;
-      case 'nameAction':
-        if (value === '完成') {
-          if (selectComposedName(ui.draft)) ui.nameOpen = false;
-        } else editDraft(value === '清空' ? '' : ui.draft.slice(0, -1));
         break;
       case 'palette':
         toggleCustomColorOpen(false);
@@ -163,11 +125,7 @@ export function createScene() {
         pickRandomGreeting();
         break;
       case 'generate':
-        if (ui.nameOpen && !selectComposedName(ui.draft)) {
-          reveal('name');
-          return;
-        }
-        ui.nameOpen = ui.blessingOpen = ui.cleanMode = false;
+        ui.blessingOpen = ui.cleanMode = false;
         ui.chromeAlpha = 1;
         toggleCustomColorOpen(false);
         generateCard();
@@ -214,7 +172,6 @@ export function createScene() {
         id: e.pointerId,
         start: p,
         scroll: ly.scroll,
-        chipScroll: ly.titleRail ? ly.titleRail.scroll : 0,
         hit,
         cleanExit: state.phase === 'tree' && ui.cleanMode,
       };
@@ -229,14 +186,10 @@ export function createScene() {
     const dx = p.x - start.x,
       dy = p.y - start.y;
     const slider = hit?.id === 'slider';
-    const rail = hit?.id === 'titleRail';
     if (!press.mode && Math.max(Math.abs(dx), Math.abs(dy)) > 10) {
-      if (slider && Math.abs(dx) > Math.abs(dy)) press.mode = 'slider';
-      else if (rail && Math.abs(dx) >= Math.abs(dy)) press.mode = 'chipScroll';
-      else press.mode = 'scroll';
+      press.mode = slider && Math.abs(dx) > Math.abs(dy) ? 'slider' : 'scroll';
     }
     if (press.mode === 'scroll') scrollBy(press.scroll - dy / 2 - ui.scroll);
-    else if (press.mode === 'chipScroll') scrollChipsBy(press.chipScroll - dx / 2 - ui.chipScroll);
     else if (press.mode === 'slider') adjust(hit.item, x);
     if (type === 'pointerup') {
       if (!press.mode && press.cleanExit) {
@@ -245,10 +198,7 @@ export function createScene() {
         app.invalidate();
       } else if (!press.mode && hit && inside(p, hit.rect)) {
         if (slider) adjust(hit.item, x);
-        else if (rail) {
-          const chip = findTitleChipAt(ly.titleRail, x);
-          if (chip) activate({ id: 'title', value: chip.index });
-        } else activate(hit.item);
+        else activate(hit.item);
       }
       if (slider && press.mode !== 'scroll') app.store.syncSelection();
       press = null;
@@ -263,10 +213,6 @@ export function createScene() {
       app.dpr,
       app.fontVersion,
       ly.scroll,
-      ly.titleRail ? ly.titleRail.scroll : 0,
-      ui.nameOpen,
-      ui.draft,
-      ui.replace,
       ui.blessingOpen,
       sel.name.id,
       sel.palette.id,
@@ -293,7 +239,7 @@ export function createScene() {
       g.clearRect(0, 0, w, h);
       g.save();
       g.translate(0, -ly.scroll);
-      paintForm(g, ly, sel, ui, app.font, app.dpr);
+      paintForm(g, ly, sel, ui, app.font);
       g.restore();
       cacheKey = key;
     }
@@ -316,7 +262,6 @@ export function createScene() {
       press = null;
     },
     scrollBy,
-    scrollChipsBy,
     onPointer,
     layout,
     update(dt) {

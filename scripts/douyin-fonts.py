@@ -18,10 +18,10 @@ root = Path(__file__).resolve().parents[1]
 project = root / "douyin"
 catalog = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", """
 import { FONTS } from './douyin/shared/fonts.js';
-import { NAME_CHARS, NAMES, GREETINGS, CARD_FONTS, PALETTES } from './douyin/card-data.js';
+import { NAMES, GREETINGS, CARD_FONTS, PALETTES } from './douyin/card-data.js';
 console.log(JSON.stringify({
   faces: FONTS.map((f,i)=>({...f, path:CARD_FONTS[i].path})),
-  card: NAME_CHARS.join('')+NAMES.map(n=>n.label).join('')+GREETINGS.map(g=>g.full).join(''),
+  card: NAMES.map(n=>n.label).join('')+GREETINGS.map(g=>g.full).join(''),
   ui: PALETTES.map(p=>p.name).join('')+FONTS.map(f=>f.tag+f.name).join(''),
 }));
 """], cwd=root))

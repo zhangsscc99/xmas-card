@@ -4,11 +4,12 @@ import {
   CARD_FONTS,
   PALETTES,
   GREETINGS,
+  NAME_GROUPS,
+  NAMES,
   BLESSING_GROUPS,
   cardState as state,
   getGroupPageCount,
   getCustomHex,
-  validName,
 } from './card-data.js';
 import { getFontStack, getBlessingFontStack } from './shared/fonts.js';
 import { hexToRgb, hslToRgb, rgbToHex } from './shared/palettes.js';
@@ -19,15 +20,14 @@ const main = '#fff8fc',
 const border = 'rgba(255,255,255,.13)',
   input = 'rgba(8,6,16,.65)';
 const glass = 'rgba(255,255,255,.04)',
-  selected = 'rgba(255,255,255,.10)';
+  selected = 'rgba(255,255,255,.12)';
 const GROUP_STYLE = {
-  partner: { fill: 'rgba(255,130,185,.09)', edge: 'rgba(255,172,214,.24)' },
-  family: { fill: 'rgba(255,196,128,.09)', edge: 'rgba(255,214,162,.24)' },
-  male_friend: { fill: 'rgba(122,202,255,.09)', edge: 'rgba(158,218,255,.24)' },
-  female_friend: { fill: 'rgba(198,152,255,.09)', edge: 'rgba(218,184,255,.24)' },
-  general: { fill: 'rgba(255,255,255,.08)', edge: 'rgba(255,255,255,.26)' },
+  partner: { fill: 'rgba(255,130,185,.10)', edge: 'rgba(255,172,214,.28)', text: '#ffe6f2' },
+  family: { fill: 'rgba(255,196,128,.10)', edge: 'rgba(255,214,162,.28)', text: '#fff1de' },
+  male_friend: { fill: 'rgba(122,202,255,.10)', edge: 'rgba(158,218,255,.28)', text: '#e4f4ff' },
+  female_friend: { fill: 'rgba(198,152,255,.10)', edge: 'rgba(218,184,255,.28)', text: '#f3e8ff' },
+  general: { fill: 'rgba(255,255,255,.09)', edge: 'rgba(255,255,255,.30)', text: '#fff8fc' },
 };
-let railCanvas = null;
 
 function box(ctx, r, color, edge = border, radius = 13, glow) {
   ctx.save();
@@ -109,12 +109,13 @@ function slider(ctx, item, text) {
   orb(ctx, x + (w * v) / max, y + h / 2, getCustomHex(), null, 12);
 }
 
-export function paintForm(ctx, ly, sel, ui, font, dpr = 1) {
+export function paintForm(ctx, ly, sel, ui, font) {
   const { cx, panel, sections: s } = ly;
   const text = lettering(ctx, font);
   const pal = sel.palette,
     accent = pal.uiAccent;
-  const name = ui.nameOpen ? ui.draft : sel.name.label;
+  const name = sel.name.label;
+  const groupMeta = NAME_GROUPS.find((g) => g.id === sel.name.group) || NAME_GROUPS[0];
   const title = getFontStack('serif');
   emblem(ctx, cx, pal);
   text('X M A S   S T A R L I G H T   P O S T', cx, 84, 11, accent, 'center', panel.w);
@@ -127,10 +128,37 @@ export function paintForm(ctx, ly, sel, ui, font, dpr = 1) {
     text(left, r.x, r.y + 12, 13, main, 'left', r.w * 0.48);
     text(right, r.x + r.w, r.y + 12, 12, color, 'right', r.w * 0.52);
   }
-  const incomplete = ui.nameOpen && !validName(name);
-  const count = incomplete ? (name ? '中点后再选一字' : '请点选名字') : Array.from(name).length + '/3';
-  label(s.name, '祝福人名字', count, incomplete ? accent : subtle);
+  const count = '已选 ' + (state.nameIndex + 1) + '/' + NAMES.length;
+  label(s.name, '祝福人名字', count, subtle);
   text('*', s.name.x + 74, s.name.y + 12, 13, accent);
+  if (ly.nameDisplay) {
+    const nd = ly.nameDisplay;
+    const ndMy = nd.y + nd.h / 2;
+    const gs = GROUP_STYLE[sel.name.group] || GROUP_STYLE.general;
+    box(ctx, nd, input, border);
+    text(name, nd.x + 14, ndMy, 16, main, 'left', nd.w - 108);
+    const badgeW = groupMeta.label.length >= 4 ? 76 : 54;
+    const badgeX = nd.x + nd.w - badgeW - 10;
+    box(ctx, { x: badgeX, y: ndMy - 12, w: badgeW, h: 24 }, gs.fill, gs.edge, 12);
+    text(groupMeta.label, badgeX + badgeW / 2, ndMy, 11.5, gs.text, 'center', badgeW - 8);
+  }
+  if (ly.titleGrid && ly.titleGrid.dividers.length) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,.11)';
+    ctx.lineWidth = 1;
+    for (const d of ly.titleGrid.dividers) {
+      ctx.beginPath();
+      if (d.orientation === 'h') {
+        ctx.moveTo(d.x, d.y + 0.5);
+        ctx.lineTo(d.x + d.w, d.y + 0.5);
+      } else {
+        ctx.moveTo(d.x + 0.5, d.y);
+        ctx.lineTo(d.x + 0.5, d.y + d.h);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   label(s.palette, '树的光晕配色', state.randomPalette ? '生成时随机揭晓' : pal.name);
   label(s.font, '贺卡字体风格', state.randomFont ? '生成时随机揭晓' : sel.font.name + ' · ' + sel.font.tag);
   const b = s.blessing;
@@ -162,74 +190,22 @@ export function paintForm(ctx, ly, sel, ui, font, dpr = 1) {
       path(ctx, [x + w - 26, my - dir * 2, x + w - 22, my + dir * 2, x + w - 18, my - dir * 2], muted);
     }
     switch (id) {
-      case 'name':
-        box(ctx, r, input, ui.nameOpen ? accent : border);
-        text(name || '点选 1 至 3 字', x + 14, my, 16, name ? main : subtle, 'left', w - 135);
-        text('点字拼名字', x + w - 39, my, 13, accent, 'right');
-        arrow(ui.nameOpen);
-        break;
-      case 'titleRail': {
-        const rail = ly.titleRail;
-        if (!rail) break;
-        const scale = Math.max(1, dpr || 1);
-        const rw = Math.max(1, Math.round(rail.w * scale));
-        const rh = Math.max(1, Math.round(rail.h * scale));
-        if (!railCanvas) railCanvas = document.createElement('canvas');
-        if (railCanvas.width !== rw) railCanvas.width = rw;
-        if (railCanvas.height !== rh) railCanvas.height = rh;
-        const rctx = railCanvas.getContext('2d');
-        rctx.setTransform(scale, 0, 0, scale, 0, 0);
-        rctx.clearRect(0, 0, rail.w, rail.h);
-        const rtext = lettering(rctx, font);
-        for (const div of rail.dividers) {
-          const dx = div.x - rail.scroll;
-          if (dx < -2 || dx > rail.w + 2) continue;
-          rctx.fillStyle = 'rgba(255,248,252,.22)';
-          rctx.fillRect(Math.round(dx) - 0.5, div.y - rail.y, 1, div.h);
-        }
-        for (const chip of rail.chips) {
-          const cxChip = chip.x - rail.scroll;
-          if (cxChip + chip.w < -1 || cxChip > rail.w + 1) continue;
-          const active = name === chip.label;
-          const style = GROUP_STYLE[chip.group] || GROUP_STYLE.general;
-          box(
-            rctx,
-            { x: cxChip, y: chip.y - rail.y, w: chip.w, h: chip.h },
-            active ? selected : style.fill,
-            active ? accent : style.edge,
-            11,
-            active && pal.uiAccentSoft,
-          );
-          rtext(
-            chip.label,
-            cxChip + chip.w / 2,
-            chip.y - rail.y + chip.h / 2,
-            11.5,
-            active ? accent : main,
-            'center',
-            chip.w - 4,
-          );
-        }
-        if (rail.maxScroll > 0) {
-          const trackY = rail.h - 3;
-          rctx.fillStyle = 'rgba(255,255,255,.08)';
-          roundRect(rctx, 0, trackY, rail.w, 2, 1);
-          rctx.fill();
-          const thumbW = Math.max(28, (rail.w * rail.w) / rail.contentW);
-          const thumbX = ((rail.w - thumbW) * rail.scroll) / rail.maxScroll;
-          rctx.fillStyle = 'rgba(255,248,252,.32)';
-          roundRect(rctx, thumbX, trackY, thumbW, 2, 1);
-          rctx.fill();
-        }
-        ctx.drawImage(railCanvas, 0, 0, rw, rh, rail.x, rail.y, rail.w, rail.h);
+      case 'title': {
+        const entry = NAMES[v];
+        const active = state.nameIndex === v;
+        const gs = GROUP_STYLE[entry.group] || GROUP_STYLE.general;
+        box(
+          ctx,
+          r,
+          active ? selected : gs.fill,
+          active ? accent : gs.edge,
+          12,
+          active && pal.uiAccentSoft,
+        );
+        const fontSize = w < 52 && Array.from(entry.label).length >= 3 ? 12 : 13;
+        text(entry.label, mx, my, fontSize, active ? accent : gs.text, 'center', w - 6, font, active ? 600 : 400);
         break;
       }
-      case 'letter':
-        chip(v, false, (!ui.replace && name.length === 3) || (v === '·' && name.length !== 1) ? subtle : main);
-        break;
-      case 'nameAction':
-        chip(v, v === '完成' && !incomplete, v === '完成' ? subtle : main);
-        break;
       case 'palette': {
         const p = PALETTES[v];
         const active = state.randomPalette ? !p : !state.useCustomColor && state.paletteIndex === v;
@@ -323,7 +299,7 @@ export function paintForm(ctx, ly, sel, ui, font, dpr = 1) {
         g.addColorStop(1, pal.sealRim);
         box(ctx, r, g, border, 16, pal.uiAccentSoft);
         text(
-          incomplete ? '请点选名字' : '装进圣诞信封',
+          '装进圣诞信封',
           mx - 12,
           my,
           16,

@@ -69,31 +69,6 @@ export const NAMES = [
 export const DEFAULT_NAME_ID = 'ta';
 export const DEFAULT_NAME_INDEX = NAMES.findIndex(n => n.id === DEFAULT_NAME_ID);
 
-// 点击字表只提交完整的名字。中点只可放在两个字之间，待补字时保留上次有效云档。
-export const NAME_CHARS = Array.from('安晴雪明心乐宁川夏冬晨阳然欣梦诗暖嘉云清');
-export const SEPARATOR = '·';
-
-export function validName(value) {
-  if (typeof value !== 'string') return false;
-  if (NAMES.some(n => n.label === value)) return true;
-  const chars = Array.from(value);
-  return chars.length >= 1 && chars.length <= 3 &&
-    chars.every((c, i) => NAME_CHARS.includes(c) || (c === SEPARATOR && i === 1 && chars.length === 3));
-}
-
-export function appendNameChar(draft, char) {
-  if (draft.length >= 3 || (char === SEPARATOR && draft.length !== 1)) return draft;
-  return NAME_CHARS.includes(char) || char === SEPARATOR ? draft + char : draft;
-}
-
-export function selectComposedName(value) {
-  if (!validName(value)) return false;
-  const quick = NAMES.findIndex(n => n.label === value);
-  if (quick >= 0) selectName(quick);
-  else cardState.composedName = value;
-  return true;
-}
-
 // 5 个语气/语言分组（先选组、再选句，每页 4 句）：温柔 8 / 简洁 8 / 文艺 8 / 调皮 8 / 英文 10 = 42 句
 export const BLESSING_GROUPS = [
   { id: 'warm', label: '温柔', tag: '爱人/家人', lang: 'zh' },
@@ -178,7 +153,6 @@ const defaultHsl = (function () {
 
 export const cardState = {
   nameIndex: DEFAULT_NAME_INDEX,
-  composedName: '',
   randomPalette: false,
   randomFont: false,
   paletteIndex: 0,
@@ -225,8 +199,7 @@ export function getEffectivePalette() {
 }
 
 export function getSelection() {
-  const value = cardState.composedName;
-  const name = value ? { id: 'chars-' + value, label: value } : NAMES[cardState.nameIndex];
+  const name = NAMES[cardState.nameIndex];
   const palette = getEffectivePalette();
   const greeting = GREETINGS[cardState.greetingIndex % GREETINGS.length];
   const font = CARD_FONTS[cardState.fontIndex];
@@ -255,7 +228,6 @@ export function getCurrentTreeSpec() {
 }
 
 export function selectName(index) {
-  cardState.composedName = '';
   cardState.nameIndex = ((index % NAMES.length) + NAMES.length) % NAMES.length;
 }
 
@@ -439,9 +411,7 @@ export function restoreProgressSnapshot(record) {
   }
   if (cardState.phase === 'select' && cardState.generatedCount === record.generatedCount) {
     if (typeof record.nameId === 'string') {
-      if (!record.nameId.startsWith('chars-') || !selectComposedName(record.nameId.slice(6))) {
-        selectName(findById(NAMES, record.nameId, DEFAULT_NAME_INDEX));
-      }
+      selectName(findById(NAMES, record.nameId, DEFAULT_NAME_INDEX));
     }
     if (typeof record.paletteId === 'string') {
       cardState.randomPalette = false;
