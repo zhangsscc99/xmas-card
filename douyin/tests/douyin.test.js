@@ -1950,19 +1950,19 @@ test('Feed 首帧大圣诞树（无宿主与模拟器安全区）：树体包围
   assert.ok(actualCxOffset <= 0.01, `实渲染树体像素中心偏差 ${(actualCxOffset * 100).toFixed(3)}% > 1%`);
 });
 
-test('Feed 默认配色为极光翡翠（emerald），点按后可在 6 套预设间切换且像素 hash 变化', () => {
-  assert.equal(DEFAULT_PALETTE_ID, 'emerald', '默认调色板 id 必须为 emerald');
-  assert.equal(PALETTES[DEFAULT_PALETTE_INDEX].id, 'emerald');
-  assert.equal(PALETTES[DEFAULT_PALETTE_INDEX].name, '极光翡翠');
+test('Feed 默认配色为香槟鎏金（champagne），点按后可在 6 套预设间切换且像素 hash 变化', () => {
+  assert.equal(DEFAULT_PALETTE_ID, 'champagne', '默认调色板 id 必须为 champagne');
+  assert.equal(PALETTES[DEFAULT_PALETTE_INDEX].id, 'champagne');
+  assert.equal(PALETTES[DEFAULT_PALETTE_INDEX].name, '香槟鎏金');
 
-  // 确认 card-data.js 源码默认初始化为 DEFAULT_PALETTE_INDEX (极光翡翠)
+  // 确认 card-data.js 源码默认初始化为 DEFAULT_PALETTE_INDEX (香槟鎏金)
   const cardDataSrc = fs.readFileSync(path.join(DOUYIN_DIR, 'card-data.js'), 'utf8');
-  assert.match(cardDataSrc, /DEFAULT_PALETTE_ID\s*=\s*['"]emerald['"]/);
+  assert.match(cardDataSrc, /DEFAULT_PALETTE_ID\s*=\s*['"]champagne['"]/);
   assert.match(cardDataSrc, /paletteIndex:\s*DEFAULT_PALETTE_INDEX/);
 
   selectName(DEFAULT_NAME_INDEX);
   selectPalette(DEFAULT_PALETTE_INDEX);
-  assert.equal(getSelection().palette.id, 'emerald', 'Feed 初始配色必须为 emerald（极光翡翠）');
+  assert.equal(getSelection().palette.id, 'champagne', 'Feed 初始配色必须为 champagne（香槟鎏金）');
 
   const c = createCanvas(390, 844);
   const app = createTestHostApp(c, FALLBACK_BOX);
@@ -1970,14 +1970,14 @@ test('Feed 默认配色为极光翡翠（emerald），点按后可在 6 套预�
   scene.mount(app);
   scene.update(0.016);
   scene.render(c.getContext('2d'));
-  const greenHash = hash(c);
+  const defaultHash = hash(c);
 
   const ly = scene.layout();
   const tapPt = { x: ly.tapZone.x + ly.tapZone.w / 2, y: ly.tapZone.y + ly.tapZone.h / 2 };
 
   // 点按切换至下一配色，校验 palette.id 与像素 hash 均发生变化
   const seenIds = [getSelection().palette.id];
-  const seenHashes = [greenHash];
+  const seenHashes = [defaultHash];
   for (let i = 0; i < PALETTES.length; i++) {
     const ts = 500 + i * 300;
     scene.onPointer('pointerdown', tapPt, { pointerId: i + 1, clientX: 195, clientY: 420, timeStamp: ts });
@@ -1986,11 +1986,11 @@ test('Feed 默认配色为极光翡翠（emerald），点按后可在 6 套预�
     seenIds.push(getSelection().palette.id);
     seenHashes.push(hash(c));
   }
-  assert.equal(seenIds[0], 'emerald');
-  assert.notEqual(seenIds[1], 'emerald', '点按一次后应离开默认翡翠配色');
-  assert.notEqual(seenHashes[1], greenHash, '点按换色后画布像素 hash 必须变化');
+  assert.equal(seenIds[0], 'champagne');
+  assert.notEqual(seenIds[1], 'champagne', '点按一次后应离开默认香槟鎏金配色');
+  assert.notEqual(seenHashes[1], defaultHash, '点按换色后画布像素 hash 必须变化');
   assert.equal(new Set(seenIds.slice(0, PALETTES.length)).size, PALETTES.length, '连续点按应遍历全部 6 套预设');
-  assert.equal(seenIds[PALETTES.length], 'emerald', '循环一轮后应回到极光翡翠');
+  assert.equal(seenIds[PALETTES.length], 'champagne', '循环一轮后应回到香槟鎏金');
   assert.ok(new Set(seenHashes.slice(0, PALETTES.length)).size === PALETTES.length, '6 套配色像素 hash 应互异');
   scene.unmount();
 });

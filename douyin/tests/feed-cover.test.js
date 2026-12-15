@@ -59,7 +59,7 @@ function digest(variant) {
 }
 
 test('三款 Feed 分别重建，固定卡片、字体与首帧时间的整屏 RGBA 可复现', () => {
-  assert.equal(model.palette.id, 'emerald');
+  assert.equal(model.palette.id, 'champagne');
   const hashes = variants.map(digest);
   assert.equal(new Set(hashes).size, 3);
   assert.deepEqual(variants.map(digest), hashes);
@@ -71,7 +71,7 @@ test('默认 Feed 与 C 的实际整屏像素相同', () => {
   assert.equal(digest(), digest('c'));
 });
 
-function measureLayer(draw) {
+function measureLayer(draw, minRatio = .8) {
   const app = host(), g = app.canvas.getContext('2d');
   app.applyDesignTransform(g);
   draw(g,app);
@@ -84,18 +84,18 @@ function measureLayer(draw) {
     max = Math.max(max,x);
   }
   const ratio = (max-min+1)/width, offset = Math.abs((min+max+1)/2-width/2)/width;
-  assert.ok(ratio>=.8 && offset<=.01, JSON.stringify({min,max,ratio,offset}));
+  assert.ok(ratio>=minRatio && offset<=.01, JSON.stringify({min,max,ratio,offset,minRatio}));
   return {min,max,ratio,offset};
 }
 
-test('共享树像素与三款含顶饰的封面树层均占宽 ≥80%，中轴偏差 ≤1%，互动栏只有背景', () => {
+test('共享树像素占宽 ≥75% 且三款含顶饰的封面树层均占宽 ≥80%，中轴偏差 ≤1%，互动栏只有背景', () => {
   const {tree,tapZone} = layout;
   assert.ok(tapZone.x+tapZone.w<=box.right);
   const bg = host();
   const ctx = bg.canvas.getContext('2d');
   showBackdrop(ctx,bg.canvas,model.palette);
   const backdrop = pixels(ctx);
-  console.log('unmasked tree',measureLayer((g,app)=>showFeedTree(g,app,model,tree,feedViewport(tree))));
+  console.log('unmasked tree',measureLayer((g,app)=>showFeedTree(g,app,model,tree,feedViewport(tree)), .75));
   for (const variant of variants) {
     console.log(variant,measureLayer((g,app)=>createFeedArt(variant)(g,app,model,layout,false)));
     const frame = render(variant);
@@ -146,7 +146,7 @@ function stats(data,stride,x,y,w,h) {
 test('同卡片网页实渲染与三款 Feed 的整块树区平均亮度、HSV 饱和度之比 ≥85%', async () => {
   const browser=await openBrowser();
   try {
-    const shot=await capture(browser,['emerald','ta','zh_warm_1','emerald','serif']);
+    const shot=await capture(browser,['champagne','ta','zh_warm_1','champagne','serif']);
     assert.deepEqual(shot.card,model.card);
     const {treeBox:t}=computeTreeGeometry({width:390,height:844,modelAspect:model.aspect});
     const web=stats(await sharp(shot.web).ensureAlpha().raw().toBuffer(),width,

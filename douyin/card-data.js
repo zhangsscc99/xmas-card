@@ -33,7 +33,7 @@ const labels = [
 ];
 export const PALETTES = [...presets, deriveCustomPalette('#4ceaea')]
   .map((p, i) => uiPalette(p, ...labels[i]));
-export const DEFAULT_PALETTE_ID = 'emerald';
+export const DEFAULT_PALETTE_ID = 'champagne';
 export const DEFAULT_PALETTE_INDEX = Math.max(0, PALETTES.findIndex((p) => p.id === DEFAULT_PALETTE_ID));
 
 export const NAME_GROUPS = [
