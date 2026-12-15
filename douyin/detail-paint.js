@@ -122,7 +122,7 @@ export function paintForm(ctx, ly, sel, ui, font) {
   text('把一棵发光的圣诞树', cx, 118, 26.5, main, 'center', panel.w, title, 400);
   text('藏进信封送给 TA', cx, 152, 26.5, main, 'center', panel.w, title, 400);
   text('无需画画，点选名字与祝福，生成一棵独一无二的星光', cx, 186, 13, muted, 'center', panel.w);
-  text('圣诞树', cx, 206, 13, muted);
+  text('圣诞树', cx, 206, 13, muted, 'center', panel.w);
   box(ctx, panel, 'rgba(16,12,26,.76)', border, 24);
   function label(r, left, right, color = accent) {
     text(left, r.x, r.y + 12, 13, main, 'left', r.w * 0.48);

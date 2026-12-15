@@ -10,50 +10,105 @@ import {
   getSelection,
   cyclePalette,
 } from '../card-data.js';
-import { inside, roundRect } from '../ui-kit.js';
+import { inside, roundRect, centerSafeBox } from '../ui-kit.js';
 import { showSky } from '../stage.js';
 import { showEnvelope } from '../envelope-frames.js';
 
+const DESIGN_W = 720;
 const TAP_SLOP = 22;
 const TAP_TIME = 750;
 const MAX_RIPPLES = 10;
 const RIPPLE_DURATION = 0.55;
 
-// 纯函数布局：供渲染、命中检测和单元测试共用
-export function computeFeedLayout(box) {
-  const w = box.right - box.left;
-  const h = box.bottom - box.top;
-  const cx = (box.left + box.right) / 2;
+// 纯函数布局：供渲染、命中检测和单元测试共用。
+// 通过共享 centerSafeBox 将构图基准锁死在物理屏幕中轴（canvasWidth / 2），
+// 右侧避让区只通过对称留边/缩尺寸/换行避让，绝不移动中轴。
+export function computeFeedLayout(box, opts = {}) {
+  const canvasWidth = opts.canvasWidth ?? box.canvasWidth ?? DESIGN_W;
+  const safeBox = centerSafeBox(box, canvasWidth);
+  const w = safeBox.width;
+  const h = safeBox.height;
+  const cx = safeBox.cx;
   const k = Math.min(1, w / 460, h / 760);
 
-  const titleY = box.top + Math.max(40, h * 0.09);
+  const titleY = safeBox.top + Math.max(40, h * 0.09);
   const subTitleY = titleY + Math.max(46, 52 * k);
+  const subTitleLines = w < 420
+    ? ['点信封切换配色', '进详情定制贺卡']
+    : ['点信封切换配色 · 进详情定制贺卡'];
+  const subTitleLineGap = Math.max(28, Math.round(34 * k));
+  const subTitleBottomY = subTitleY + (subTitleLines.length - 1) * subTitleLineGap;
 
-  const envW = Math.max(220, Math.min(448, w * 0.90));
-  const envH = Math.max(150, Math.min(292, Math.round(envW * 0.65), h * 0.38));
-  const envY = box.top + Math.max(subTitleY - box.top + 36, (h - envH) * 0.50);
+  const envW = Math.min(w, Math.max(Math.min(220, w), Math.min(448, Math.round(w * 0.94))));
+  const envH = Math.max(
+    Math.min(150, Math.round(h * 0.38)),
+    Math.min(292, Math.round(envW * 0.65), Math.round(h * 0.38))
+  );
+  const minEnvY = subTitleBottomY + Math.max(28, Math.round(36 * k));
+  const maxEnvY = safeBox.bottom - envH - Math.max(110, h * 0.16);
+  const idealEnvY = safeBox.top + (h - envH) * 0.50;
+  const envY = Math.min(maxEnvY, Math.max(minEnvY, idealEnvY));
 
   const envelope = {
     x: cx - envW / 2,
-    y: Math.min(envY, box.bottom - envH - Math.max(110, h * 0.16)),
+    y: envY,
     w: envW,
     h: envH,
   };
 
-  const badgeY = Math.min(box.bottom - 72, envelope.y + envelope.h + Math.max(42, h * 0.065));
-  const dotsY = Math.min(box.bottom - 24, badgeY + 46);
+  const badgeW = Math.min(w, 384);
+  const badgeH = 44;
+  const badgeY = Math.min(safeBox.bottom - 72, envelope.y + envelope.h + Math.max(42, h * 0.065));
+  const badge = {
+    x: cx - badgeW / 2,
+    y: badgeY - badgeH / 2,
+    w: badgeW,
+    h: badgeH,
+    cx,
+    cy: badgeY,
+  };
+
+  const dotsY = Math.min(safeBox.bottom - 24, badgeY + 46);
+  const dotGap = Math.min(28, Math.max(16, Math.floor((w - 28) / Math.max(1, PALETTES.length - 1))));
+  const titleH = Math.max(32, Math.round(52 * k));
+  const title = {
+    x: safeBox.left,
+    y: titleY - titleH / 2,
+    w,
+    h: titleH,
+    cx,
+    cy: titleY,
+  };
+  const subH = subTitleLines.length > 1 ? subTitleLineGap + Math.round(30 * k) : Math.round(32 * k);
+  const subTitle = {
+    x: safeBox.left,
+    y: subTitleY - Math.round(16 * k),
+    w,
+    h: subH,
+    cx,
+    cy: subTitleY,
+    lines: subTitleLines,
+    lineGap: subTitleLineGap,
+  };
 
   return {
     box,
+    safeBox,
+    canvasWidth,
     cx,
     width: w,
     height: h,
     k,
     titleY,
     subTitleY,
+    subTitleLines,
+    title,
+    subTitle,
     envelope,
     badgeY,
+    badge,
     dotsY,
+    dotGap,
     hitRects: [
       { id: 'feed-envelope', rect: envelope },
     ],
@@ -72,7 +127,7 @@ export function createScene() {
     if (!app || !app.box) return null;
     if (cachedBox === app.box && cachedLayout) return cachedLayout;
     cachedBox = app.box;
-    cachedLayout = computeFeedLayout(app.box);
+    cachedLayout = computeFeedLayout(app.box, { canvasWidth: app.W });
     return cachedLayout;
   }
 
@@ -181,7 +236,7 @@ export function createScene() {
       if (!ly) return;
 
       const font = app.font;
-      const { cx, width, k, envelope, titleY, subTitleY, badgeY, dotsY } = ly;
+      const { cx, width, k, envelope, titleY, subTitle, badge, badgeY, dotsY, dotGap } = ly;
 
       ctx.save();
       ctx.textAlign = 'center';
@@ -193,7 +248,9 @@ export function createScene() {
 
       ctx.fillStyle = sel.palette.secondary;
       ctx.font = Math.round(28 * k) + 'px ' + font;
-      ctx.fillText('点信封切换配色 · 进详情定制贺卡', cx, subTitleY, width);
+      for (let i = 0; i < subTitle.lines.length; i++) {
+        ctx.fillText(subTitle.lines[i], cx, subTitle.cy + i * subTitle.lineGap, width);
+      }
       ctx.restore();
 
       for (let i = 0; i < ripples.length; i++) {
@@ -218,30 +275,37 @@ export function createScene() {
       const isPressed = Boolean(press && !press.moved);
       showEnvelope(ctx, envelope, sel, 0, isPressed);
 
-      const pillW = Math.min(width, 384);
-      const pillH = 44;
+      const pillW = badge.w;
+      const pillH = badge.h;
       ctx.save();
       ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
-      roundRect(ctx, cx - pillW / 2, badgeY - pillH / 2, pillW, pillH, 22);
+      roundRect(ctx, badge.x, badge.y, pillW, pillH, 22);
       ctx.fill();
       ctx.strokeStyle = 'rgba(' + sel.palette.auraRgb + ', 0.45)';
       ctx.lineWidth = 1.6;
-      roundRect(ctx, cx - pillW / 2, badgeY - pillH / 2, pillW, pillH, 22);
+      roundRect(ctx, badge.x, badge.y, pillW, pillH, 22);
       ctx.stroke();
+
+      const badgeText = 'To: ' + sel.name.label + ' · ' + sel.palette.label;
+      ctx.font = Math.max(22, Math.round(26 * k)) + 'px ' + font;
+      const dotR = 8;
+      const dotGapPx = 12;
+      const maxTextW = Math.max(40, pillW - 52);
+      const measuredW = Math.min(maxTextW, ctx.measureText(badgeText).width);
+      const groupW = dotR * 2 + dotGapPx + measuredW;
+      const groupLeft = cx - groupW / 2;
 
       ctx.fillStyle = sel.palette.primary;
       ctx.beginPath();
-      ctx.arc(cx - pillW / 2 + 26, badgeY, 8, 0, Math.PI * 2);
+      ctx.arc(groupLeft + dotR, badgeY, dotR, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-      ctx.font = Math.max(24, Math.round(26 * k)) + 'px ' + font;
-      ctx.fillText('To: ' + sel.name.label + ' · ' + sel.palette.label, cx + 10, badgeY, pillW - 56);
+      ctx.fillText(badgeText, groupLeft + dotR * 2 + dotGapPx + measuredW / 2, badgeY, maxTextW);
       ctx.restore();
 
-      const dotGap = 28;
       const startX = cx - ((PALETTES.length - 1) * dotGap) / 2;
       for (let i = 0; i < PALETTES.length; i++) {
         const pal = PALETTES[i];

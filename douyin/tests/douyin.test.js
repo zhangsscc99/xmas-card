@@ -62,7 +62,7 @@ import {
   computeCardLayout,
   drawHorizontalTextOnCanvas,
 } from '../shared/card-layout.js';
-import { inside, rectsOverlap, rectInsideBox } from '../ui-kit.js';
+import { inside, rectsOverlap, rectInsideBox, centerSafeBox } from '../ui-kit.js';
 import { buildTreeModel, renderTreeCanvas } from '../shared/tree-renderer.js';
 import { showBackdrop, renderCardLayer, showCard } from '../stage.js';
 import { showEnvelope, envelopeAssets } from '../envelope-frames.js';
@@ -956,11 +956,13 @@ test('三态画布共用安全区，重排后树占宽 94±3%、偏心 ≤1%，�
     assert.equal(r.top,expected.treeBox.top);
     assert.equal(r.bottom,expected.treeBox.bottom);
     assert.deepEqual(ctx.getImageData(x,y,w,h).data,pixels(reference));
+    const screenW = 390;
+    assert.ok(Math.abs(x + (r.left + r.right) / 2 - screenW / 2) / screenW <= 0.01, '树中心必须对齐物理屏宽/2 (±1%)');
     if (box===PHONE) {
       assert.deepEqual(tree.area,{x:0,y:0,w:390,h:844});
       assert.equal(env.envelope.y,323);
     }
-    if (box===SIM) assert.deepEqual(tree.area,{x:30,y:108,w:316,h:716});
+    if (box===SIM) assert.deepEqual(tree.area,{x:44,y:108,w:302,h:716});
   }
 });
 
@@ -1602,4 +1604,251 @@ test('名字框为纯只读展示：不可编辑、无命中区、点击不触�
   assert.equal(getSelection().name.label, 'TA', '点击只读名字框不应改变默认称谓 TA');
   assert.equal(scene.layout().controls.length, controlsBefore, '点击只读名字框不应展开任何面板或弹窗');
   scene.unmount();
+});
+
+test('Feed 与详情共用物理中轴居中（centerSafeBox）：Feed 信封/标题/名字标签/提示条中心偏差 ≤1% 且不入避让区', () => {
+  // 验证 Feed 与详情页共用 ui-kit.js 的 centerSafeBox 居中规则
+  const feedSrc = fs.readFileSync(path.join(DOUYIN_DIR, 'scenes', 'feed.js'), 'utf8');
+  const detailLayoutSrc = fs.readFileSync(path.join(DOUYIN_DIR, 'detail-layout.js'), 'utf8');
+  assert.match(feedSrc, /\bcenterSafeBox\b/, 'scenes/feed.js 必须调用共享 centerSafeBox');
+  assert.match(detailLayoutSrc, /\bcenterSafeBox\b/, 'detail-layout.js 必须调用共享 centerSafeBox');
+
+  const screenW = 390;
+  const screenH = 844;
+  const scale = Math.min(screenW / W, screenH / H);
+  const ox = (screenW - W * scale) / 2;
+  const toDesignX = (cssX) => (cssX - ox) / scale;
+  const toScreenX = (designX) => ox + designX * scale;
+
+  const feedCases = [
+    {
+      name: 'FALLBACK_BOX (右留边 20%)',
+      box: FALLBACK_BOX,
+      avoidAreasCss: [{ left: toScreenX(FALLBACK_BOX.right), top: 0, right: screenW, bottom: screenH }],
+    },
+    {
+      name: '模拟器不对称安全区 (左30 / 右44)',
+      box: { left: toDesignX(30), top: 196, right: toDesignX(346), bottom: 1320 },
+      avoidAreasCss: [{ left: 346, top: 108, right: screenW, bottom: 824 }],
+    },
+    {
+      name: 'Feed 推荐流右侧互动控件列 (左24 / 右74)',
+      box: { left: toDesignX(24), top: 200, right: toDesignX(316), bottom: 1120 },
+      avoidAreasCss: [{ left: 316, top: 310, right: screenW, bottom: 680 }],
+    },
+    {
+      name: '宽右侧避让区 (左20 / 右84，触发副标题换行与缩尺寸)',
+      box: { left: toDesignX(20), top: 200, right: toDesignX(306), bottom: 1120 },
+      avoidAreasCss: [{ left: 306, top: 112, right: screenW, bottom: 810 }],
+      expectWrappedSubTitle: true,
+    },
+    {
+      name: 'TIGHT_BOX',
+      box: TIGHT_BOX,
+      avoidAreasCss: [{ left: toScreenX(TIGHT_BOX.right), top: 0, right: screenW, bottom: screenH }],
+    },
+  ];
+
+  for (const tc of feedCases) {
+    const ly = computeFeedLayout(tc.box, { canvasWidth: W });
+    const envScreenCx = toScreenX(ly.envelope.x + ly.envelope.w / 2);
+    const titleScreenCx = toScreenX(ly.title.cx);
+    const subScreenCx = toScreenX(ly.subTitle.cx);
+    const badgeScreenCx = toScreenX(ly.badge.x + ly.badge.w / 2);
+
+    for (const [elName, elCx] of [
+      ['信封', envScreenCx],
+      ['标题', titleScreenCx],
+      ['副标题提示条', subScreenCx],
+      ['To 名字标签', badgeScreenCx],
+    ]) {
+      const offsetRatio = Math.abs(elCx - screenW / 2) / screenW;
+      assert.ok(
+        offsetRatio <= 0.01,
+        `[${tc.name}] Feed ${elName} 中心 x=${elCx.toFixed(2)} 相对屏宽/2(${screenW / 2}) 偏差 ${(offsetRatio * 100).toFixed(3)}% > 1%`,
+      );
+    }
+
+    // 元素右缘不越界，命中区不落入避让区且 >= 88x88
+    assert.ok(ly.envelope.x >= tc.box.left - 0.5 && ly.envelope.x + ly.envelope.w <= tc.box.right + 0.5, `[${tc.name}] 信封越界`);
+    assert.ok(ly.badge.x >= tc.box.left - 0.5 && ly.badge.x + ly.badge.w <= tc.box.right + 0.5, `[${tc.name}] 名字标签越界`);
+    assert.ok(ly.title.x + ly.title.w <= tc.box.right + 0.5, `[${tc.name}] 标题右缘越界`);
+    for (const hit of ly.hitRects) {
+      assert.ok(hit.rect.w >= MIN_HIT && hit.rect.h >= MIN_HIT, `[${tc.name}] ${hit.id} 命中区不足 88×88`);
+      assert.ok(rectInsideBox(hit.rect, tc.box), `[${tc.name}] ${hit.id} 越出安全区`);
+      const hitCss = {
+        x: toScreenX(hit.rect.x),
+        y: hit.rect.y * scale,
+        w: hit.rect.w * scale,
+        h: hit.rect.h * scale,
+      };
+      for (const av of tc.avoidAreasCss) {
+        const avRect = { x: av.left, y: av.top, w: av.right - av.left, h: av.bottom - av.top };
+        assert.equal(rectsOverlap(hitCss, avRect), false, `[${tc.name}] ${hit.id} 落入右侧避让区`);
+      }
+    }
+    if (tc.expectWrappedSubTitle) {
+      assert.equal(ly.subTitle.lines.length, 2, `[${tc.name}] 窄安全区下副标题应换行保持居中`);
+    }
+  }
+});
+
+test('详情态（无宿主与模拟器左30/右44不对称安全区）树/To名字/祝福/提示条物理中轴偏差 ≤1% 且不入避让区', () => {
+  const model = buildTreeModel({
+    name: '闺蜜',
+    blessing: GREETINGS[0].full,
+    palette: 'custom-ff6b9d',
+    font: 'longcang',
+    seed: 'center-audit',
+  });
+
+  const detailCases = [
+    {
+      name: '无宿主 390×844 (PHONE)',
+      screenW: 390,
+      screenH: 844,
+      box: PHONE,
+      avoidAreas: [],
+    },
+    {
+      name: '模拟器安全区 390×844 (左30 / 右44)',
+      screenW: 390,
+      screenH: 844,
+      box: SIM,
+      avoidAreas: [
+        { left: 0, top: 0, right: 390, bottom: 108 },
+        { left: 346, top: 108, right: 390, bottom: 824 },
+        { left: 0, top: 824, right: 390, bottom: 844 },
+      ],
+    },
+    {
+      name: '带右侧互动控件列 390×844 (左16 / 右72)',
+      screenW: 390,
+      screenH: 844,
+      box: { left: 32, top: 192, right: 636, bottom: 1560 },
+      avoidAreas: [{ left: 318, top: 260, right: 390, bottom: 780 }],
+    },
+    {
+      name: '宽右侧避让区 390×844 (左20 / 右84)',
+      screenW: 390,
+      screenH: 844,
+      box: { left: 40, top: 224, right: 612, bottom: 1620 },
+      avoidAreas: [{ left: 306, top: 112, right: 390, bottom: 810 }],
+    },
+    {
+      name: '奇数屏宽 375×667 (左16 / 右44)',
+      screenW: 375,
+      screenH: 667,
+      box: { left: 32, top: 128, right: 662, bottom: 1294, canvasWidth: 750 },
+      avoidAreas: [{ left: 331, top: 64, right: 375, bottom: 647 }],
+    },
+  ];
+
+  for (const tc of detailCases) {
+    const designW = tc.screenW * 2;
+    const screenCx = tc.screenW / 2;
+    const treeLy = computeDetailLayout(tc.box, 'tree', { canvasWidth: designW });
+    const envLy = computeDetailLayout(tc.box, 'envelope', { canvasWidth: designW });
+    const formLy = computeDetailLayout(tc.box, 'select', { canvasWidth: designW });
+    const { area } = treeLy;
+
+    const cardLy = renderCardLayer(createCanvas(1, 1), model, area.w, area.h, 1);
+    const treeScreenCx = area.x + (cardLy.treeBox.left + cardLy.treeBox.right) / 2;
+    const textBoxScreenCx = area.x + (cardLy.textBox.left + cardLy.textBox.right) / 2;
+    const recLine = cardLy.lines.find((l) => l.role === 'recipient');
+    const blessLines = cardLy.lines.filter((l) => l.role === 'blessing');
+    assert.ok(recLine && blessLines.length >= 1);
+
+    const checks = [
+      ['树主体', treeScreenCx],
+      ['To 名字行', area.x + recLine.cx],
+      ['文字总包围盒', textBoxScreenCx],
+      ['分享提示条', area.x + treeLy.shareHint.cx],
+      ['截屏提示条', area.x + treeLy.cleanHint.cx],
+      ['保存按钮', area.x + treeLy.saveBtn.x + treeLy.saveBtn.w / 2],
+      ['详情信封', envLy.area.x + envLy.envelope.x + envLy.envelope.w / 2],
+      ['表单面板', formLy.area.x + formLy.panel.x + formLy.panel.w / 2],
+      ...blessLines.map((b, idx) => [`祝福行${idx + 1}`, area.x + b.cx]),
+    ];
+
+    for (const [label, elCx] of checks) {
+      const ratio = Math.abs(elCx - screenCx) / tc.screenW;
+      assert.ok(
+        ratio <= 0.01,
+        `[${tc.name}] ${label} 中心 x=${elCx.toFixed(2)} 相对屏宽/2(${screenCx}) 偏差 ${(ratio * 100).toFixed(3)}% > 1%`,
+      );
+    }
+
+    // 元素右缘不越出可用安全区右缘，所有命中区不落入 avoidAreas
+    const maxSafeRightCss = tc.box.right / 2;
+    assert.ok(area.x + cardLy.treeBox.right <= maxSafeRightCss + 0.5, `[${tc.name}] 树右缘越界`);
+    assert.ok(area.x + cardLy.textBox.right <= maxSafeRightCss + 0.5, `[${tc.name}] 文字右缘越界`);
+    for (const ly of [treeLy, envLy, formLy]) {
+      for (const h of ly.hitRects) {
+        assert.ok(rectInsideBox(h.rect, tc.box), `[${tc.name}] ${h.id} 超出安全区`);
+        for (const av of tc.avoidAreas) {
+          const avDesign = {
+            x: av.left * 2,
+            y: av.top * 2,
+            w: (av.right - av.left) * 2,
+            h: (av.bottom - av.top) * 2,
+          };
+          assert.equal(rectsOverlap(h.rect, avDesign), false, `[${tc.name}] ${h.id} 落入 avoidAreas`);
+        }
+      }
+    }
+  }
+});
+
+test('Feed 与详情页全屏背景铺满（四角像素非纯黑、非透明，不受安全区缩宽影响）', () => {
+  function assertFourCornersFilled(canvas, label) {
+    const data = pixels(canvas);
+    const corners = [
+      ['左上', 2, 2],
+      ['右上', canvas.width - 3, 2],
+      ['左下', 2, canvas.height - 3],
+      ['右下', canvas.width - 3, canvas.height - 3],
+    ];
+    for (const [pos, x, y] of corners) {
+      const idx = (y * canvas.width + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+      assert.equal(a, 255, `[${label}] ${pos}角(${x},${y}) 透明 alpha=${a}`);
+      assert.ok(r + g + b > 0, `[${label}] ${pos}角(${x},${y}) 为纯黑 rgb(${r},${g},${b})`);
+    }
+  }
+
+  selectName(DEFAULT_NAME_INDEX);
+  selectPalette(0);
+  selectGreeting(0);
+  selectFont(0);
+
+  // Feed 态在非对称安全区下背景铺满整屏
+  for (const [label, box] of [['Feed-FALLBACK', FALLBACK_BOX], ['Feed-SIM', SIM]]) {
+    const c = createCanvas(390, 844);
+    const scene = createFeedScene();
+    scene.mount(createTestHostApp(c, box));
+    scene.update(0.016);
+    scene.render(c.getContext('2d'));
+    assertFourCornersFilled(c, label);
+    scene.unmount();
+  }
+
+  // Detail 三态在无宿主与模拟器不对称安全区下背景均铺满整屏
+  for (const [label, box] of [['Detail-PHONE', PHONE], ['Detail-SIM', SIM]]) {
+    for (const phase of ['select', 'envelope', 'tree']) {
+      const c = createCanvas(390, 844);
+      const scene = createDetailScene();
+      cardState.phase = phase;
+      cardState.opening = false;
+      cardState.openProgress = phase === 'tree' ? 1 : 0;
+      scene.mount(createTestHostApp(c, box));
+      scene.update(0.016);
+      scene.render(c.getContext('2d'));
+      assertFourCornersFilled(c, `${label}-${phase}`);
+      scene.unmount();
+    }
+  }
 });
