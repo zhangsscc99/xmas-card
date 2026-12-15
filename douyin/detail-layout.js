@@ -106,15 +106,72 @@ export function computeDetailLayout(box, phase, opts = {}) {
     y += 32;
     row('name', 47.1875);
     y += 47.1875;
+    y += 6;
+    const railH = 44;
+    const chipGap = 4;
+    const groupGap = 12;
+    const chips = [];
+    const dividers = [];
+    let cursorX = 0;
+    for (let i = 0; i < NAMES.length; i++) {
+      const entry = NAMES[i];
+      if (i > 0) {
+        if (entry.group !== NAMES[i - 1].group) {
+          dividers.push({
+            x: cursorX + groupGap / 2,
+            y: y + 13,
+            h: 14,
+            beforeGroup: entry.group,
+          });
+          cursorX += groupGap;
+        } else {
+          cursorX += chipGap;
+        }
+      }
+      const charCount = Array.from(entry.label).length;
+      const chipW = entry.id === 'ta' ? 32 : charCount >= 3 ? 43 : 33;
+      chips.push({
+        index: i,
+        id: entry.id,
+        label: entry.label,
+        group: entry.group,
+        x: cursorX,
+        y: y + 3,
+        w: chipW,
+        h: 34,
+      });
+      cursorX += chipW;
+    }
+    const contentW = cursorX;
+    const maxChipScroll = Math.max(0, contentW - width);
+    const chipScroll = Math.min(maxChipScroll, Math.max(0, opts.chipScroll || 0));
+    const rail = control('titleRail', x, y, width, railH);
+    result.titleRail = {
+      x,
+      y,
+      w: width,
+      h: railH,
+      scroll: chipScroll,
+      maxScroll: maxChipScroll,
+      contentW,
+      chips: chips.map((c) => {
+        const screenX = x + c.x - chipScroll;
+        const visLeft = Math.max(x, screenX);
+        const visRight = Math.min(x + width, screenX + c.w);
+        return {
+          ...c,
+          screenX,
+          visibleW: Math.max(0, visRight - visLeft),
+          visible: visRight > visLeft + 2,
+          fullyVisible: screenX >= x - 0.5 && screenX + c.w <= x + width + 0.5,
+        };
+      }),
+      dividers,
+      control: rail,
+    };
+    y += railH;
     if (opts.nameOpen) {
-      y += 8;
-      grid(
-        'quick',
-        NAMES.map((_, i) => i),
-        3,
-        44,
-        5,
-      );
+      y += 6;
       grid('letter', [...NAME_CHARS, SEPARATOR], 6, 44, 5);
       grid('nameAction', ['删一字', '清空', '完成'], 3, 44, 5);
       y -= 5;
@@ -207,4 +264,17 @@ export function computeDetailLayout(box, phase, opts = {}) {
     });
   }
   return result;
+}
+
+export function findTitleChipAt(titleRail, areaX) {
+  if (!titleRail) return null;
+  if (areaX < titleRail.x || areaX > titleRail.x + titleRail.w) return null;
+  const localX = areaX - titleRail.x + titleRail.scroll;
+  for (const chip of titleRail.chips) {
+    if (localX >= chip.x && localX <= chip.x + chip.w) return chip;
+  }
+  for (const chip of titleRail.chips) {
+    if (localX >= chip.x - 2 && localX <= chip.x + chip.w + 2) return chip;
+  }
+  return null;
 }

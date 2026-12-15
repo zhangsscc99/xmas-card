@@ -1,0 +1,64 @@
+{
+  "steps": [
+    {
+      "id": "feed_theme",
+      "name": "推荐流点信封换色",
+      "scene": "feed",
+      "canvas_point": { "x": 0.44, "y": 0.43 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.18, "y": 0.34, "width": 0.52, "height": 0.2, "min_fraction": 0.025 }
+      }
+    },
+    {
+      "id": "drag_chips_1",
+      "name": "横滑称谓区第 1 段",
+      "scene": "detail",
+      "canvas_point": { "x": 0.8, "y": 0.5566 },
+      "gesture": { "type": "drag", "duration_ms": 360, "dx": -240, "dy": 0 },
+      "expect": {
+        "region_change": { "x": 0.1, "y": 0.52, "width": 0.76, "height": 0.07, "min_fraction": 0.01 }
+      }
+    },
+    {
+      "id": "drag_chips_2",
+      "name": "横滑称谓区第 2 段",
+      "scene": "detail",
+      "canvas_point": { "x": 0.8, "y": 0.5566 },
+      "gesture": { "type": "drag", "duration_ms": 360, "dx": -240, "dy": 0 },
+      "expect": {
+        "region_change": { "x": 0.1, "y": 0.52, "width": 0.76, "height": 0.07, "min_fraction": 0.01 }
+      }
+    },
+    {
+      "id": "drag_chips_end",
+      "name": "横滑称谓区至末尾（含 TA）",
+      "scene": "detail",
+      "canvas_point": { "x": 0.8, "y": 0.5566 },
+      "gesture": { "type": "drag", "duration_ms": 360, "dx": -240, "dy": 0 },
+      "expect": {
+        "region_change": { "x": 0.1, "y": 0.52, "width": 0.76, "height": 0.07, "min_fraction": 0.005 }
+      }
+    },
+    {
+      "id": "tap_guimi",
+      "name": "一键点选称谓「闺蜜」填入名字框",
+      "scene": "detail",
+      "canvas_point": { "x": 0.4814, "y": 0.5566 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.1, "y": 0.46, "width": 0.76, "height": 0.13, "min_fraction": 0.004 }
+      }
+    },
+    {
+      "id": "open_picker",
+      "name": "展开点字拼名字面板",
+      "scene": "detail",
+      "canvas_point": { "x": 0.4821, "y": 0.4955 },
+      "gesture": { "type": "tap" },
+      "expect": {
+        "region_change": { "x": 0.1, "y": 0.52, "width": 0.76, "height": 0.38, "min_fraction": 0.02 }
+      }
+    }
+  ]
+}
