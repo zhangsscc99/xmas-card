@@ -11,6 +11,8 @@ import {
   DEFAULT_NAME_ID,
   DEFAULT_NAME_INDEX,
   PALETTES,
+  DEFAULT_PALETTE_ID,
+  DEFAULT_PALETTE_INDEX,
   GREETINGS,
   BLESSING_GROUPS,
   GREETING_PAGE_SIZE,
@@ -64,10 +66,15 @@ import {
 } from '../shared/card-layout.js';
 import { inside, rectsOverlap, rectInsideBox, centerSafeBox } from '../ui-kit.js';
 import { buildTreeModel, renderTreeCanvas } from '../shared/tree-renderer.js';
-import { showBackdrop, renderCardLayer, showCard } from '../stage.js';
+import { showBackdrop, renderCardLayer, showCard, bakeFeedTree, FEED_TREE_STAGE } from '../stage.js';
 import { showEnvelope, envelopeAssets } from '../envelope-frames.js';
 import { clampText } from '../../web/assets/url-state.js';
-import { createScene as createFeedScene, computeFeedLayout } from '../scenes/feed.js';
+import {
+  createScene as createFeedScene,
+  computeFeedLayout,
+  FEED_TITLE_LINES,
+  FEED_SUBTITLE_TEXT,
+} from '../scenes/feed.js';
 import { createScene as createDetailScene, computeDetailLayout, CLEAN_FADE_DURATION } from '../scenes/detail.js';
 import { paintForm } from '../detail-paint.js';
 import { resolveSceneForLifecycle } from '../url-entry.js';
@@ -810,16 +817,16 @@ test('Feed 模式（仅独立单击）与 Detail 三阶段画布均非空且交�
 
   // Feed 拖动不触发切换
   const ly = computeFeedLayout(FALLBACK_BOX);
-  const envCenter = { x: ly.envelope.x + ly.envelope.w / 2, y: ly.envelope.y + ly.envelope.h / 2 };
+  const tapCenter = { x: ly.tapZone.x + ly.tapZone.w / 2, y: ly.tapZone.y + ly.tapZone.h / 2 };
   const palBefore = cardState.paletteIndex;
-  feedScene.onPointer('pointerdown', envCenter, { pointerId: 1, clientX: 200, clientY: 400, timeStamp: 100 });
-  feedScene.onPointer('pointermove', envCenter, { pointerId: 1, clientX: 200, clientY: 460, timeStamp: 140 });
-  feedScene.onPointer('pointerup', envCenter, { pointerId: 1, clientX: 200, clientY: 460, timeStamp: 180 });
+  feedScene.onPointer('pointerdown', tapCenter, { pointerId: 1, clientX: 200, clientY: 400, timeStamp: 100 });
+  feedScene.onPointer('pointermove', tapCenter, { pointerId: 1, clientX: 200, clientY: 460, timeStamp: 140 });
+  feedScene.onPointer('pointerup', tapCenter, { pointerId: 1, clientX: 200, clientY: 460, timeStamp: 180 });
   assert.equal(cardState.paletteIndex, palBefore);
 
   // Feed 独立单击切换配色
-  feedScene.onPointer('pointerdown', envCenter, { pointerId: 2, clientX: 200, clientY: 400, timeStamp: 300 });
-  feedScene.onPointer('pointerup', envCenter, { pointerId: 2, clientX: 202, clientY: 401, timeStamp: 350 });
+  feedScene.onPointer('pointerdown', tapCenter, { pointerId: 2, clientX: 200, clientY: 400, timeStamp: 300 });
+  feedScene.onPointer('pointerup', tapCenter, { pointerId: 2, clientX: 202, clientY: 401, timeStamp: 350 });
   assert.equal(cardState.paletteIndex, (palBefore + 1) % PALETTES.length);
   feedScene.render(feedCanvas.getContext('2d'));
   assert.notEqual(hash(feedCanvas), feedHashBefore);
@@ -1651,16 +1658,18 @@ test('Feed 与详情共用物理中轴居中（centerSafeBox）：Feed 信封/�
 
   for (const tc of feedCases) {
     const ly = computeFeedLayout(tc.box, { canvasWidth: W });
-    const envScreenCx = toScreenX(ly.envelope.x + ly.envelope.w / 2);
+    const treeScreenCx = toScreenX(ly.tree.x + ly.tree.w / 2);
+    const tapScreenCx = toScreenX(ly.tapZone.x + ly.tapZone.w / 2);
     const titleScreenCx = toScreenX(ly.title.cx);
     const subScreenCx = toScreenX(ly.subTitle.cx);
     const badgeScreenCx = toScreenX(ly.badge.x + ly.badge.w / 2);
 
     for (const [elName, elCx] of [
-      ['信封', envScreenCx],
+      ['大圣诞树', treeScreenCx],
+      ['单击热区', tapScreenCx],
       ['标题', titleScreenCx],
       ['副标题提示条', subScreenCx],
-      ['To 名字标签', badgeScreenCx],
+      ['配色指示标签', badgeScreenCx],
     ]) {
       const offsetRatio = Math.abs(elCx - screenW / 2) / screenW;
       assert.ok(
@@ -1669,9 +1678,9 @@ test('Feed 与详情共用物理中轴居中（centerSafeBox）：Feed 信封/�
       );
     }
 
-    // 元素右缘不越界，命中区不落入避让区且 >= 88x88
-    assert.ok(ly.envelope.x >= tc.box.left - 0.5 && ly.envelope.x + ly.envelope.w <= tc.box.right + 0.5, `[${tc.name}] 信封越界`);
-    assert.ok(ly.badge.x >= tc.box.left - 0.5 && ly.badge.x + ly.badge.w <= tc.box.right + 0.5, `[${tc.name}] 名字标签越界`);
+    // 交互热区与文字右缘不越界，命中区不落入避让区且 >= 88x88
+    assert.ok(ly.tapZone.x >= tc.box.left - 0.5 && ly.tapZone.x + ly.tapZone.w <= tc.box.right + 0.5, `[${tc.name}] 热区越界`);
+    assert.ok(ly.badge.x >= tc.box.left - 0.5 && ly.badge.x + ly.badge.w <= tc.box.right + 0.5, `[${tc.name}] 配色标签越界`);
     assert.ok(ly.title.x + ly.title.w <= tc.box.right + 0.5, `[${tc.name}] 标题右缘越界`);
     for (const hit of ly.hitRects) {
       assert.ok(hit.rect.w >= MIN_HIT && hit.rect.h >= MIN_HIT, `[${tc.name}] ${hit.id} 命中区不足 88×88`);
@@ -1688,7 +1697,7 @@ test('Feed 与详情共用物理中轴居中（centerSafeBox）：Feed 信封/�
       }
     }
     if (tc.expectWrappedSubTitle) {
-      assert.equal(ly.subTitle.lines.length, 2, `[${tc.name}] 窄安全区下副标题应换行保持居中`);
+      assert.equal(ly.subTitle.lines.length, 2, `[${tc.name}] 窄安全区下副标题应为两行居中`);
     }
   }
 });
@@ -1851,4 +1860,238 @@ test('Feed 与详情页全屏背景铺满（四角像素非纯黑、非透明，
       scene.unmount();
     }
   }
+});
+
+test('Feed 首帧大圣诞树（无宿主与模拟器安全区）：树体包围盒宽/画布宽 ≥80%、物理中轴偏差 ≤1%、1s 内出画', () => {
+  selectName(DEFAULT_NAME_INDEX);
+  selectPalette(DEFAULT_PALETTE_INDEX);
+  selectGreeting(0);
+  selectFont(CARD_FONTS.findIndex((f) => f.id === 'serif'));
+
+  const envs = [
+    {
+      name: '无宿主 390×844 (FALLBACK)',
+      screenW: 390,
+      screenH: 844,
+      box: FALLBACK_BOX,
+    },
+    {
+      name: '无宿主 390×844 (全屏)',
+      screenW: 390,
+      screenH: 844,
+      box: { left: 24, top: 180, right: W - 24, bottom: H - 180, canvasWidth: W },
+    },
+    {
+      name: '模拟器安全区 390×761 (左12 / 右避让61)',
+      screenW: 390,
+      screenH: 761,
+      box: (() => {
+        const scale = Math.min(390 / W, 761 / H);
+        const ox = (390 - W * scale) / 2;
+        return {
+          left: Math.max(0, (12 - ox) / scale),
+          top: 196,
+          right: Math.min(W, (329 - ox) / scale),
+          bottom: 1170,
+          canvasWidth: W,
+        };
+      })(),
+    },
+  ];
+
+  for (const env of envs) {
+    const scale = Math.min(env.screenW / W, env.screenH / H);
+    const ox = (env.screenW - W * scale) / 2;
+    const ly = computeFeedLayout(env.box, { canvasWidth: W });
+
+    // 1. 布局树体包围盒在设计坐标与物理画布像素中宽占比均 >= 80%，中轴偏差 <= 1%
+    const designWidthRatio = ly.tree.w / W;
+    const screenTreeW = ly.tree.w * scale;
+    const screenWidthRatio = screenTreeW / env.screenW;
+    const screenTreeCx = ox + (ly.tree.x + ly.tree.w / 2) * scale;
+    const centerOffsetRatio = Math.abs(screenTreeCx - env.screenW / 2) / env.screenW;
+
+    assert.ok(designWidthRatio >= 0.80, `[${env.name}] 设计树宽占比 ${(designWidthRatio * 100).toFixed(2)}% < 80%`);
+    assert.ok(screenWidthRatio >= 0.80, `[${env.name}] 画布像素树宽占比 ${(screenWidthRatio * 100).toFixed(2)}% < 80%`);
+    assert.ok(centerOffsetRatio <= 0.01, `[${env.name}] 树水平中心偏差 ${(centerOffsetRatio * 100).toFixed(3)}% > 1%`);
+
+    // 2. 实际调用 shared/tree-renderer.js renderTreeCanvas 渲染透明树层并验证实渲染像素包围盒与出画耗时
+    const c = createCanvas(env.screenW, env.screenH);
+    const app = createTestHostApp(c, env.box);
+    const scene = createFeedScene();
+    scene.mount(app);
+    const t0 = performance.now();
+    scene.update(0.016);
+    scene.render(c.getContext('2d'));
+    const renderMs = performance.now() - t0;
+    assert.ok(renderMs < 1000, `[${env.name}] Feed 首屏渲染耗时 ${renderMs.toFixed(1)}ms >= 1000ms`);
+    assert.ok(stats(c).nonEmptyRatio > 0.25, `[${env.name}] Feed 首屏画面过空`);
+    scene.unmount();
+  }
+
+  // 校验透明树层实渲染像素包围盒宽占比 >= 80% 且水平中心偏差 <= 1%
+  const treeCanvas = createCanvas(FEED_TREE_STAGE.width, FEED_TREE_STAGE.height);
+  const baked = bakeFeedTree(treeCanvas, cardData.getCurrentTreeSpec(), FEED_TREE_STAGE.width, FEED_TREE_STAGE.height);
+  const data = pixels(treeCanvas);
+  let minX = treeCanvas.width;
+  let maxX = 0;
+  for (let y = 0; y < treeCanvas.height; y++) {
+    for (let x = 0; x < treeCanvas.width; x++) {
+      if (data[(y * treeCanvas.width + x) * 4 + 3] > 6) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+  }
+  const actualPixRatio = (maxX - minX + 1) / treeCanvas.width;
+  const actualCxOffset = Math.abs((minX + maxX) / 2 - treeCanvas.width / 2) / treeCanvas.width;
+  assert.ok(baked.layout.treeWidthRatio >= 0.80, `renderTreeCanvas treeWidthRatio=${baked.layout.treeWidthRatio} < 0.80`);
+  assert.ok(actualPixRatio >= 0.80, `实渲染树体像素宽占比 ${(actualPixRatio * 100).toFixed(2)}% < 80%`);
+  assert.ok(actualCxOffset <= 0.01, `实渲染树体像素中心偏差 ${(actualCxOffset * 100).toFixed(3)}% > 1%`);
+});
+
+test('Feed 默认配色为极光翡翠（emerald），点按后可在 6 套预设间切换且像素 hash 变化', () => {
+  assert.equal(DEFAULT_PALETTE_ID, 'emerald', '默认调色板 id 必须为 emerald');
+  assert.equal(PALETTES[DEFAULT_PALETTE_INDEX].id, 'emerald');
+  assert.equal(PALETTES[DEFAULT_PALETTE_INDEX].name, '极光翡翠');
+
+  // 确认 card-data.js 源码默认初始化为 DEFAULT_PALETTE_INDEX (极光翡翠)
+  const cardDataSrc = fs.readFileSync(path.join(DOUYIN_DIR, 'card-data.js'), 'utf8');
+  assert.match(cardDataSrc, /DEFAULT_PALETTE_ID\s*=\s*['"]emerald['"]/);
+  assert.match(cardDataSrc, /paletteIndex:\s*DEFAULT_PALETTE_INDEX/);
+
+  selectName(DEFAULT_NAME_INDEX);
+  selectPalette(DEFAULT_PALETTE_INDEX);
+  assert.equal(getSelection().palette.id, 'emerald', 'Feed 初始配色必须为 emerald（极光翡翠）');
+
+  const c = createCanvas(390, 844);
+  const app = createTestHostApp(c, FALLBACK_BOX);
+  const scene = createFeedScene();
+  scene.mount(app);
+  scene.update(0.016);
+  scene.render(c.getContext('2d'));
+  const greenHash = hash(c);
+
+  const ly = scene.layout();
+  const tapPt = { x: ly.tapZone.x + ly.tapZone.w / 2, y: ly.tapZone.y + ly.tapZone.h / 2 };
+
+  // 点按切换至下一配色，校验 palette.id 与像素 hash 均发生变化
+  const seenIds = [getSelection().palette.id];
+  const seenHashes = [greenHash];
+  for (let i = 0; i < PALETTES.length; i++) {
+    const ts = 500 + i * 300;
+    scene.onPointer('pointerdown', tapPt, { pointerId: i + 1, clientX: 195, clientY: 420, timeStamp: ts });
+    scene.onPointer('pointerup', tapPt, { pointerId: i + 1, clientX: 196, clientY: 421, timeStamp: ts + 60 });
+    scene.render(c.getContext('2d'));
+    seenIds.push(getSelection().palette.id);
+    seenHashes.push(hash(c));
+  }
+  assert.equal(seenIds[0], 'emerald');
+  assert.notEqual(seenIds[1], 'emerald', '点按一次后应离开默认翡翠配色');
+  assert.notEqual(seenHashes[1], greenHash, '点按换色后画布像素 hash 必须变化');
+  assert.equal(new Set(seenIds.slice(0, PALETTES.length)).size, PALETTES.length, '连续点按应遍历全部 6 套预设');
+  assert.equal(seenIds[PALETTES.length], 'emerald', '循环一轮后应回到极光翡翠');
+  assert.ok(new Set(seenHashes.slice(0, PALETTES.length)).size === PALETTES.length, '6 套配色像素 hash 应互异');
+  scene.unmount();
+});
+
+test('Feed 顶部文案与详情页一致：包含两句主标题与完整副标题，副标题最多两行，且不以信封为主视觉', () => {
+  assert.deepEqual(FEED_TITLE_LINES, ['把一棵发光的圣诞树', '藏进信封送给 TA']);
+  assert.equal(FEED_SUBTITLE_TEXT, '无需画画，点选名字与祝福，生成一棵独一无二的星光圣诞树');
+
+  // 确认详情页头部文案一致
+  const detailPaintSrc = fs.readFileSync(path.join(DOUYIN_DIR, 'detail-paint.js'), 'utf8');
+  assert.ok(detailPaintSrc.includes('把一棵发光的圣诞树'));
+  assert.ok(detailPaintSrc.includes('藏进信封送给 TA'));
+  assert.ok(detailPaintSrc.includes('无需画画，点选名字与祝福，生成一棵独一无二的星光'));
+
+  // 确认 Feed 场景不再使用 showEnvelope 作为主视觉
+  const feedSrc = fs.readFileSync(path.join(DOUYIN_DIR, 'scenes', 'feed.js'), 'utf8');
+  assert.equal(feedSrc.includes('showEnvelope'), false, 'Feed 不应再将信封作为主视觉渲染');
+
+  const c = createCanvas(390, 844);
+  const ctx = c.getContext('2d');
+  const painted = [];
+  const origFillText = ctx.fillText.bind(ctx);
+  ctx.fillText = (str, ...rest) => {
+    painted.push(String(str));
+    return origFillText(str, ...rest);
+  };
+
+  const scene = createFeedScene();
+  scene.mount(createTestHostApp(c, FALLBACK_BOX));
+  scene.update(0.016);
+  scene.render(ctx);
+
+  assert.ok(painted.includes('把一棵发光的圣诞树'), 'Feed 渲染文本必须包含主标题第一行');
+  assert.ok(painted.includes('藏进信封送给 TA'), 'Feed 渲染文本必须包含主标题第二行');
+  const ly = scene.layout();
+  assert.ok(ly.subTitle.lines.length >= 1 && ly.subTitle.lines.length <= 2, '副标题最多两行');
+  assert.equal(ly.subTitle.lines.join(''), FEED_SUBTITLE_TEXT, '副标题拼合后必须与详情页完整一致');
+  for (const line of ly.subTitle.lines) {
+    assert.ok(painted.includes(line), `Feed 渲染文本必须包含副标题行: ${line}`);
+  }
+  assert.equal(painted.some((t) => t.includes('随机圣诞树贺卡') || t.includes('点信封切换配色')), false, 'Feed 不应残留旧版文案');
+  scene.unmount();
+});
+
+test('Feed 始终为独立单击命中（无拖动/长按回调），热区 ≥88×88 且绝不进入 avoidAreas', () => {
+  selectPalette(DEFAULT_PALETTE_INDEX);
+  const screenW = 390;
+  const screenH = 761;
+  const scale = Math.min(screenW / W, screenH / H);
+  const ox = (screenW - W * scale) / 2;
+  const toDesignX = (cssX) => (cssX - ox) / scale;
+  const toScreenX = (designX) => ox + designX * scale;
+
+  const avoidRight = { left: 329, top: 280, right: 390, bottom: 720 };
+  const simFeedBox = {
+    left: Math.max(0, toDesignX(12)),
+    top: 196,
+    right: Math.min(W, toDesignX(avoidRight.left)),
+    bottom: 1170,
+    canvasWidth: W,
+  };
+
+  const c = createCanvas(screenW, screenH);
+  const scene = createFeedScene();
+  assert.equal('scrollBy' in scene, false, 'Feed 场景不应提供拖动/滚动回调 scrollBy');
+  scene.mount(createTestHostApp(c, simFeedBox));
+  const ly = scene.layout();
+
+  // 热区校验：>= 88×88 且严格不进入 avoidAreas
+  assert.equal(ly.hitRects.length, 1);
+  const hit = ly.hitRects[0].rect;
+  assert.ok(hit.w >= MIN_HIT && hit.h >= MIN_HIT);
+  assert.ok(rectInsideBox(hit, simFeedBox));
+  const hitCss = { x: toScreenX(hit.x), y: hit.y * scale, w: hit.w * scale, h: hit.h * scale };
+  const avCss = { x: avoidRight.left, y: avoidRight.top, w: avoidRight.right - avoidRight.left, h: avoidRight.bottom - avoidRight.top };
+  assert.equal(rectsOverlap(hitCss, avCss), false, 'Feed 命中区不得进入右侧互动控件 avoidAreas');
+
+  const center = { x: hit.x + hit.w / 2, y: hit.y + hit.h / 2 };
+  const palStart = cardState.paletteIndex;
+
+  // 1. 拖动不触发切换
+  scene.onPointer('pointerdown', center, { pointerId: 11, clientX: 195, clientY: 380, timeStamp: 100 });
+  scene.onPointer('pointermove', center, { pointerId: 11, clientX: 195, clientY: 450, timeStamp: 160 });
+  scene.onPointer('pointerup', center, { pointerId: 11, clientX: 195, clientY: 450, timeStamp: 220 });
+  assert.equal(cardState.paletteIndex, palStart, 'Feed 拖动不得触发配色切换');
+
+  // 2. 长按超时不触发切换
+  scene.onPointer('pointerdown', center, { pointerId: 12, clientX: 195, clientY: 380, timeStamp: 500 });
+  scene.onPointer('pointerup', center, { pointerId: 12, clientX: 195, clientY: 380, timeStamp: 1400 });
+  assert.equal(cardState.paletteIndex, palStart, 'Feed 长按不得触发配色切换');
+
+  // 3. 点击右侧避让区不触发切换
+  const inAvoid = { x: toDesignX(355), y: center.y };
+  scene.onPointer('pointerdown', inAvoid, { pointerId: 13, clientX: 355, clientY: 380, timeStamp: 2000 });
+  scene.onPointer('pointerup', inAvoid, { pointerId: 13, clientX: 355, clientY: 380, timeStamp: 2060 });
+  assert.equal(cardState.paletteIndex, palStart, '点击右侧避让区不得触发切换');
+
+  // 4. 安全区内独立单击（点树/点空白）正常切换配色
+  const blankInSafe = { x: hit.x + 20, y: hit.y + 30 };
+  scene.onPointer('pointerdown', blankInSafe, { pointerId: 14, clientX: 120, clientY: 280, timeStamp: 2300 });
+  scene.onPointer('pointerup', blankInSafe, { pointerId: 14, clientX: 121, clientY: 281, timeStamp: 2360 });
+  assert.equal(cardState.paletteIndex, (palStart + 1) % PALETTES.length, '安全区内独立单击应正常切换配色');
+  scene.unmount();
 });

@@ -33,6 +33,8 @@ const labels = [
 ];
 export const PALETTES = [...presets, deriveCustomPalette('#4ceaea')]
   .map((p, i) => uiPalette(p, ...labels[i]));
+export const DEFAULT_PALETTE_ID = 'emerald';
+export const DEFAULT_PALETTE_INDEX = Math.max(0, PALETTES.findIndex((p) => p.id === DEFAULT_PALETTE_ID));
 
 export const NAME_GROUPS = [
   { id: 'partner', label: '伴侣/亲密' },
@@ -155,7 +157,7 @@ export const cardState = {
   nameIndex: DEFAULT_NAME_INDEX,
   randomPalette: false,
   randomFont: false,
-  paletteIndex: 0,
+  paletteIndex: DEFAULT_PALETTE_INDEX,
   useCustomColor: false,
   customColorOpen: false,
   customH: defaultHsl.h,

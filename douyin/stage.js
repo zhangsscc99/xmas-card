@@ -53,6 +53,89 @@ export function showCard(ctx, app, model, area, progress = 1) {
   return cached.layout;
 }
 
+// Feed 首屏大圣诞树：复用同一套 shared/tree-renderer.js renderTreeCanvas，
+// 按配色/种子/视口/DPR 缓存透明树层，避免每帧重绘导致首屏与动画卡顿。
+export const FEED_TREE_STAGE = { width: 390, height: 724 };
+const feedTreeCache = new Map();
+
+export function bakeFeedTree(canvas, model, width = FEED_TREE_STAGE.width, height = FEED_TREE_STAGE.height) {
+  const w = Math.max(300, Math.round(width));
+  const h = Math.max(500, Math.round(height));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const viewport = {
+    get width() { return canvas.width; },
+    set width(value) { canvas.width = value; },
+    get height() { return canvas.height; },
+    set height(value) { canvas.height = value; },
+    getBoundingClientRect: () => ({ width: w, height: h }),
+    getContext: () => ctx,
+  };
+  const layout = renderTreeCanvas(viewport, model, 1);
+  return { layout, cssW: w, cssH: h };
+}
+
+export function showFeedTree(ctx, app, model, destRect, opts = {}) {
+  const cssW = Math.max(300, Math.round(opts.stageW || FEED_TREE_STAGE.width));
+  const cssH = Math.max(500, Math.round(opts.stageH || FEED_TREE_STAGE.height));
+  const dpr = Math.min(window.devicePixelRatio || app?.dpr || 1, 2);
+  const key = [model.palette.id, model.card.seed, cssW, cssH, dpr].join('/');
+  let entry = feedTreeCache.get(key);
+  if (!entry || entry.model !== model) {
+    const layer = entry?.layer || document.createElement('canvas');
+    const baked = bakeFeedTree(layer, model, cssW, cssH);
+    entry = { key, layer, model, ...baked };
+    if (feedTreeCache.size >= 8 && !feedTreeCache.has(key)) {
+      const oldest = feedTreeCache.keys().next().value;
+      feedTreeCache.delete(oldest);
+    }
+    feedTreeCache.set(key, entry);
+  }
+  const tb = entry.layout.treeBox;
+  const scale = Math.min(destRect.w / tb.width, destRect.h / tb.height);
+  const drawW = entry.cssW * scale;
+  const drawH = entry.cssH * scale;
+  const renderedW = tb.width * scale;
+  const renderedH = tb.height * scale;
+  const destCx = destRect.x + destRect.w / 2;
+  const destCy = destRect.y + destRect.h / 2;
+  const tbCx = (tb.left + tb.right) / 2;
+  const tbCy = (tb.top + tb.bottom) / 2;
+  const drawX = destCx - tbCx * scale;
+  const drawY = destCy - tbCy * scale;
+  const pressScale = opts.pressed ? 0.985 : 1;
+
+  ctx.save();
+  if (pressScale !== 1) {
+    ctx.translate(destCx, destCy);
+    ctx.scale(pressScale, pressScale);
+    ctx.translate(-destCx, -destCy);
+  }
+  ctx.drawImage(
+    entry.layer,
+    0,
+    0,
+    entry.layer.width,
+    entry.layer.height,
+    drawX,
+    drawY,
+    drawW,
+    drawH
+  );
+  ctx.restore();
+
+  return {
+    layout: entry.layout,
+    renderedBox: {
+      x: destCx - renderedW / 2,
+      y: destCy - renderedH / 2,
+      w: renderedW,
+      h: renderedH,
+      cx: destCx,
+      cy: destCy,
+    },
+  };
+}
+
 // web/assets/styles.css .sky-backdrop 的两个背景层，按视口和主题缓存。
 let backdrop, theme, sky, lastTime;
 export function showBackdrop(ctx, canvas, palette) {
