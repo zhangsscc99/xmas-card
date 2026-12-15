@@ -4,7 +4,7 @@ import { PALETTES, NAMES, HANDWRITE_FONTS } from './card-data.js';
 import { getFontStack } from './shared/fonts.js';
 
 const images = new Map();
-function imageFor(id) {
+export function envelopeSheet(id) {
   if (!images.has(id)) {
     const image = new Image();
     image.onerror = () => console.warn('Missing envelope asset', id);
@@ -23,7 +23,7 @@ export function envelopeAssets(selection) {
   const distance = p => p.foliageMid.reduce((sum, c, i) => sum + (c - palette.foliageMid[i]) ** 2, 0);
   const match = PALETTES.find(p => p.id === palette.id) ||
     PALETTES.reduce((a, b) => distance(a) <= distance(b) ? a : b);
-  return [imageFor(match.id), imageFor('names')];
+  return [envelopeSheet(match.id), envelopeSheet('names')];
 }
 
 export function showEnvelope(ctx, rect, selection, elapsed = 0, pressed = false) {

@@ -167,13 +167,27 @@ export function showBackdrop(ctx, canvas, palette) {
   });
 }
 
-export function showSky(ctx, app, palette, time) {
+export function showSky(ctx, app, palette, time, bounds) {
   showBackdrop(ctx, app.canvas, palette);
   if (!sky) sky = new AmbientSky(document.createElement('canvas'));
   sky.setPalette(palette.id);
   sky._render(time, Math.min(0.05, Math.max(0, time - (lastTime || 0))));
   lastTime = time;
-  ctx.drawImage(sky.canvas, 0, 0, app.canvas.width, app.canvas.height);
+  if (bounds) {
+    const { width, height } = app.canvas;
+    const scale = Math.min(width / app.W, height / app.H);
+    const x = (width - app.W * scale) / 2 + bounds.x * scale;
+    const y = (height - app.H * scale) / 2 + bounds.y * scale;
+    const w = bounds.w * scale, h = bounds.h * scale;
+    const sx = sky.canvas.width / width, sy = sky.canvas.height / height;
+    ctx.save();
+    // 静态封面完全由卡片种子决定，漂浮粒子在首帧后淡入。
+    ctx.globalAlpha = Math.min(.55, Math.max(0, time - .05));
+    ctx.drawImage(sky.canvas, x * sx, y * sy, w * sx, h * sy, x, y, w, h);
+    ctx.restore();
+  } else {
+    ctx.drawImage(sky.canvas, 0, 0, app.canvas.width, app.canvas.height);
+  }
   app.applyDesignTransform(ctx);
 }
 

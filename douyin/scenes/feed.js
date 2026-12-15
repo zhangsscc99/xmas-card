@@ -14,8 +14,10 @@ import {
 } from '../card-data.js';
 import { getFontStack } from '../shared/fonts.js';
 import { inside, roundRect, centerSafeBox } from '../ui-kit.js';
-import { showSky, showFeedTree, burst, FEED_TREE_STAGE } from '../stage.js';
+import { showSky, burst } from '../stage.js';
+import { createFeedArt, titleAccents } from '../feed-art.js';
 
+export const DEFAULT_COVER = 'c';
 const DESIGN_W = 720;
 const MIN_HIT = 88;
 const TAP_SLOP = 22;
@@ -36,7 +38,7 @@ export const FEED_SUBTITLE_LINES = [
 
 // 与 FEED_TREE_STAGE(390×724) 中 renderTreeCanvas 的 treeBox 比例严格一致（412 / 366.6）
 const TREE_BOX_ASPECT = 412 / 366.6;
-const TREE_WIDTH_RATIO = 0.915;
+const TREE_WIDTH_RATIO = 0.94;
 
 // 纯函数布局：供渲染、命中检测和单元测试共用。
 // 通过共享 centerSafeBox 将构图基准锁死在物理屏幕中轴（canvasWidth / 2），
@@ -58,7 +60,7 @@ export function computeFeedLayout(box, opts = {}) {
   const titleTop = titleY1 - Math.round(titleFontSize * 0.56);
   const titleBottom = titleY2 + Math.round(titleFontSize * 0.56);
 
-  const subFontSize = Math.round(Math.min(25, Math.max(18, w / 15.2)));
+  const subFontSize = Math.round(Math.min(28, Math.max(18, w / 15.2)));
   const subLineGap = Math.round(subFontSize * 1.38);
   const subTitleY = titleBottom + Math.max(20, Math.round(subFontSize * 0.96));
   const subTitleLines = FEED_SUBTITLE_LINES.slice();
@@ -92,11 +94,11 @@ export function computeFeedLayout(box, opts = {}) {
   };
 
   // 底部紧凑配色指示（严格在安全区内，给大圣诞树留足垂直舞台并远离底部平台主按钮）
-  const dotsY = safeBox.bottom - 16;
+  const dotsY = safeBox.bottom - 24;
   const dotGap = Math.min(28, Math.max(16, Math.floor((w - 28) / Math.max(1, PALETTES.length - 1))));
-  const badgeH = 38;
-  const badgeW = Math.min(w, 376);
-  const badgeY = dotsY - 38;
+  const badgeH = 40;
+  const badgeW = Math.min(w - 6, 342);
+  const badgeY = dotsY - 36;
   const badge = {
     x: cx - badgeW / 2,
     y: badgeY - badgeH / 2,
@@ -109,11 +111,8 @@ export function computeFeedLayout(box, opts = {}) {
   // 主视觉大圣诞树包围盒：水平严格对齐物理中轴（canvasWidth / 2），宽 >= 80% 画布宽
   // 垂直留白使树顶星紧承副标题下方且底座礼盒完整露在配色胶囊之上、不被遮挡
   const treeW = Math.round(canvasWidth * TREE_WIDTH_RATIO);
-  const treeH = Math.round(treeW * TREE_BOX_ASPECT);
-  const visualTop = subTitleBottomY - 34;
-  const visualBottom = badge.y + 12;
-  const idealTreeY = Math.round((visualTop + visualBottom - treeH) / 2);
-  const treeY = Math.max(subTitleBottomY - 40, Math.min(badge.y + 14 - treeH, idealTreeY));
+  const treeY = subTitleBottomY + 2;
+  const treeH = Math.max(1, Math.min(Math.round(treeW * TREE_BOX_ASPECT), badge.y - treeY - 10));
   const tree = {
     x: cx - treeW / 2,
     y: treeY,
@@ -140,6 +139,7 @@ export function computeFeedLayout(box, opts = {}) {
   return {
     box,
     safeBox,
+    railY: (box.railY ?? safeBox.bottom) - 6,
     canvasWidth,
     cx,
     width: w,
@@ -162,7 +162,8 @@ export function computeFeedLayout(box, opts = {}) {
   };
 }
 
-export function createScene() {
+export function createScene(variant = DEFAULT_COVER) {
+  const paintArt = createFeedArt(variant);
   let app = null;
   let press = null;
   let time = 0;
@@ -186,6 +187,7 @@ export function createScene() {
   return {
     mount(hostApp) {
       app = hostApp;
+      time = 0;
       press = null;
       ripples.length = 0;
       cachedBox = null;
@@ -278,25 +280,25 @@ export function createScene() {
       if (!app) return;
       const sel = getSelection();
       const ly = layout();
-      showSky(ctx, app, sel.palette, time);
+      showSky(ctx, app, sel.palette, time, ly && { ...ly.tapZone, h: ly.badge.y - ly.tapZone.y });
       if (!ly) return;
 
       const font = app.font;
       const titleFont = getFontStack('serif');
-      const { cx, width, k, tree, title, subTitle, badge, badgeY, dotsY, dotGap } = ly;
+      const { cx, width, k, title, subTitle, badge, badgeY, dotsY, dotGap } = ly;
 
       // 1. 顶部详情页同款诱人宣传文案（两行主标题 + 两行副标题，严格水平居中）
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-
-      ctx.fillStyle = '#fff8fc';
+      titleAccents(ctx, title);
       ctx.font = '400 ' + title.fontSize + 'px ' + titleFont;
       for (let i = 0; i < title.lines.length; i++) {
+        ctx.fillStyle = i ? '#ffe09b' : '#fffdf3';
         ctx.fillText(title.lines[i], cx, title.lineYs[i], width);
       }
 
-      ctx.fillStyle = 'rgba(246, 236, 248, 0.78)';
+      ctx.fillStyle = '#ddf6ee';
       ctx.font = subTitle.fontSize + 'px ' + font;
       for (let i = 0; i < subTitle.lines.length; i++) {
         ctx.fillText(subTitle.lines[i], cx, subTitle.cy + i * subTitle.lineGap, width);
@@ -305,11 +307,7 @@ export function createScene() {
 
       // 2. 主视觉大圣诞树（复用 shared/tree-renderer.js renderTreeCanvas 缓存渲染，物理中轴居中）
       const isPressed = Boolean(press && !press.moved);
-      showFeedTree(ctx, app, getCurrentTreeSpec(), tree, {
-        stageW: FEED_TREE_STAGE.width,
-        stageH: FEED_TREE_STAGE.height,
-        pressed: isPressed,
-      });
+      paintArt(ctx, app, getCurrentTreeSpec(), ly, isPressed);
 
       // 3. 单击切色星光波纹反馈
       for (let i = 0; i < ripples.length; i++) {
@@ -321,7 +319,8 @@ export function createScene() {
         ctx.strokeStyle = 'rgba(' + rp.rgb + ', ' + alpha.toFixed(2) + ')';
         ctx.lineWidth = 4.5 * (1 - prog) + 1.2;
         ctx.beginPath();
-        ctx.arc(rp.x, rp.y, radius, 0, Math.PI * 2);
+        const edge = Math.acos(Math.min(1, (ly.tapZone.x + ly.tapZone.w - rp.x) / radius));
+        ctx.arc(rp.x, rp.y, radius, edge, Math.PI * 2 - edge);
         ctx.stroke();
         ctx.restore();
       }
@@ -355,7 +354,7 @@ export function createScene() {
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.fillStyle = '#ffffff';
       ctx.fillText(badgeText, groupLeft + dotR * 2 + dotGapPx + measuredW / 2, badgeY, maxTextW);
       ctx.restore();
 
