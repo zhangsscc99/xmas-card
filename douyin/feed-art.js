@@ -1,7 +1,6 @@
 // Feed 专用静态光效。在离屏层一次性合成，详情页继续直接用共享树。
 import { createPrngFromString } from './shared/prng.js';
 import { showFeedTree } from './stage.js';
-import { paintOrnaments } from './feed-ornaments.js';
 import { envelopeSheet } from './envelope-frames.js';
 
 function glow(g, x, y, rx, ry, rgb, power) {
@@ -47,16 +46,6 @@ function crown(g, cx, cy, r) {
     g.lineWidth = 1;
     g.fill();
     g.stroke();
-  }
-  g.beginPath();
-  for (let i = 0; i < 10; i++) vertex(i);
-  g.closePath();
-  g.lineWidth = 2;
-  g.strokeStyle = '#ffe291';
-  g.stroke();
-  for (let i = 0; i < 5; i++) {
-    g.rotate(Math.PI * .4);
-    glint(g, 0, -r * 1.16, r * .15, '#fff4b0');
   }
   glint(g, 0, 0, r * .64, '#ffffff');
   g.restore();
@@ -213,13 +202,12 @@ function compose(g, app, model, ly, variant, sheet) {
   glow(g, cx, starY, 128, 105, '255,180,44', .66);
   glow(g, cx, starY, 60, 60, '255,210,90', .82);
   g.globalCompositeOperation = 'source-over';
-  const baked = showFeedTree(g, app, model, tree, options);
+  showFeedTree(g, app, model, tree, options);
   g.globalCompositeOperation = 'lighter';
   g.globalAlpha = .14;
   showFeedTree(g, app, model, tree, options);
   g.globalAlpha = 1;
   g.globalCompositeOperation = 'source-over';
-  paintOrnaments(g, model, baked);
   if (model.topperType === 'star5') crown(g, cx, starY, 43);
   if (sheet?.width) {
     g.translate(cx - w * .269, starY + h * .217);
