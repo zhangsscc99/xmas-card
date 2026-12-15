@@ -19,6 +19,7 @@ import { createFeedArt, titleAccents } from '../feed-art.js';
 
 export const DEFAULT_COVER = 'c';
 const DESIGN_W = 720;
+const DESIGN_H = 1560;
 const MIN_HIT = 88;
 const TAP_SLOP = 22;
 const TAP_TIME = 750;
@@ -36,16 +37,36 @@ export const FEED_SUBTITLE_LINES = [
   '生成一棵独一无二的星光圣诞树',
 ];
 
-// 与 FEED_TREE_STAGE(390×724) 中 renderTreeCanvas 的 treeBox 比例严格一致（412 / 366.6）
-const TREE_BOX_ASPECT = 412 / 366.6;
-const TREE_WIDTH_RATIO = 0.94;
+// 全屏铺满构图常量：
+// - 树体按整屏宽（screenW）98.5% 居中渲染，不受左右避让区缩小或平移；
+// - 树底延伸至距屏幕底 7.5%（<= 12%），树高 >= 65% 屏高；
+// - 底部配色胶囊与 6 色点统一停在 76.8% 屏高与 safeBox.bottom - 20 的较小值之上，
+//   在模拟器（平台「进入详情」起于 81.5% 屏高）与真机（起于 80.0% 屏高）上均保留清晰净空。
+const TREE_WIDTH_RATIO = 0.985;
+const TREE_BOTTOM_MARGIN_RATIO = 0.068;
+const BOTTOM_CONTROL_MAX_RATIO = 0.778;
 
 // 纯函数布局：供渲染、命中检测和单元测试共用。
-// 通过共享 centerSafeBox 将构图基准锁死在物理屏幕中轴（canvasWidth / 2），
-// 右侧避让区只通过对称留边/缩尺寸/换行避让，绝不移动中轴；
-// 树体作为全屏主视觉居中铺展（宽 >= 80% 画布宽），可点热区与文字严格留在安全区内。
+// 通过共享 centerSafeBox 将文字、胶囊与热区锁死在物理屏幕中轴（canvasWidth / 2）且严格留在安全区内；
+// 树体与光效则以整屏物理宽/高（screenWidth × screenHeight）铺满绘制，避让不再缩小或平移树。
 export function computeFeedLayout(box, opts = {}) {
   const canvasWidth = opts.canvasWidth ?? box.canvasWidth ?? DESIGN_W;
+  const canvasHeight = opts.canvasHeight ?? box.canvasHeight ?? DESIGN_H;
+  const screenW = opts.screenWidth ?? box.screenWidth ?? canvasWidth;
+  const screenH = opts.screenHeight ?? box.screenHeight ?? canvasHeight;
+  const screenLeft = (canvasWidth - screenW) / 2;
+  const screenTop = (canvasHeight - screenH) / 2;
+  const screenRight = screenLeft + screenW;
+  const screenBottom = screenTop + screenH;
+  const screen = {
+    left: screenLeft,
+    top: screenTop,
+    right: screenRight,
+    bottom: screenBottom,
+    w: screenW,
+    h: screenH,
+  };
+
   const safeBox = centerSafeBox(box, canvasWidth);
   const w = safeBox.width;
   const h = safeBox.height;
@@ -54,17 +75,17 @@ export function computeFeedLayout(box, opts = {}) {
 
   // 顶部两行主标题 + 最多两行副标题（按安全区对称宽自适应字号，绝不换行错乱）
   const titleFontSize = Math.round(Math.min(54, Math.max(32, w / 9.4)));
-  const titleLineGap = Math.round(titleFontSize * 1.24);
-  const titleY1 = safeBox.top + Math.max(22, Math.round(titleFontSize * 0.50));
+  const titleLineGap = Math.round(titleFontSize * 1.18);
+  const titleY1 = safeBox.top + Math.max(20, Math.round(titleFontSize * 0.48));
   const titleY2 = titleY1 + titleLineGap;
-  const titleTop = titleY1 - Math.round(titleFontSize * 0.56);
-  const titleBottom = titleY2 + Math.round(titleFontSize * 0.56);
+  const titleTop = titleY1 - Math.round(titleFontSize * 0.54);
+  const titleBottom = titleY2 + Math.round(titleFontSize * 0.52);
 
-  const subFontSize = Math.round(Math.min(28, Math.max(18, w / 15.2)));
-  const subLineGap = Math.round(subFontSize * 1.38);
-  const subTitleY = titleBottom + Math.max(20, Math.round(subFontSize * 0.96));
+  const subFontSize = Math.round(Math.min(26, Math.max(18, w / 15.6)));
+  const subLineGap = Math.round(subFontSize * 1.32);
+  const subTitleY = titleBottom + Math.max(16, Math.round(subFontSize * 0.78));
   const subTitleLines = FEED_SUBTITLE_LINES.slice();
-  const subTitleBottomY = subTitleY + (subTitleLines.length - 1) * subLineGap + Math.round(subFontSize * 0.65);
+  const subTitleBottomY = subTitleY + (subTitleLines.length - 1) * subLineGap + Math.round(subFontSize * 0.58);
 
   const title = {
     x: safeBox.left,
@@ -81,9 +102,9 @@ export function computeFeedLayout(box, opts = {}) {
 
   const subTitle = {
     x: safeBox.left,
-    y: subTitleY - Math.round(subFontSize * 0.65),
+    y: subTitleY - Math.round(subFontSize * 0.58),
     w,
-    h: subTitleBottomY - (subTitleY - Math.round(subFontSize * 0.65)),
+    h: subTitleBottomY - (subTitleY - Math.round(subFontSize * 0.58)),
     cx,
     cy: subTitleY,
     text: FEED_SUBTITLE_TEXT,
@@ -93,12 +114,17 @@ export function computeFeedLayout(box, opts = {}) {
     bottom: subTitleBottomY,
   };
 
-  // 底部紧凑配色指示（严格在安全区内，给大圣诞树留足垂直舞台并远离底部平台主按钮）
-  const dotsY = safeBox.bottom - 24;
+  // 底部紧凑配色指示胶囊 + 6 色点：
+  // 严格留在 safeBox 内，同时上移至平台「进入详情」按钮区域（>= 80% 屏高）上方，杜绝真机重叠。
+  const dotsBottomLimit = Math.min(
+    safeBox.bottom - 20,
+    screenTop + Math.round(screenH * BOTTOM_CONTROL_MAX_RATIO)
+  );
+  const dotsY = Math.max(subTitleBottomY + 120, dotsBottomLimit - 12);
   const dotGap = Math.min(28, Math.max(16, Math.floor((w - 28) / Math.max(1, PALETTES.length - 1))));
-  const badgeH = 40;
-  const badgeW = Math.min(w - 6, 342);
-  const badgeY = dotsY - 36;
+  const badgeH = 42;
+  const badgeW = Math.min(w - 6, 346);
+  const badgeY = dotsY - 38;
   const badge = {
     x: cx - badgeW / 2,
     y: badgeY - badgeH / 2,
@@ -106,28 +132,35 @@ export function computeFeedLayout(box, opts = {}) {
     h: badgeH,
     cx,
     cy: badgeY,
+    bottom: badgeY + badgeH / 2,
   };
 
-  // 主视觉大圣诞树包围盒：水平严格对齐物理中轴（canvasWidth / 2），宽 >= 80% 画布宽
-  // 垂直留白使树顶星紧承副标题下方且底座礼盒完整露在配色胶囊之上、不被遮挡
-  const treeW = Math.round(canvasWidth * TREE_WIDTH_RATIO);
-  const treeY = subTitleBottomY + 2;
-  const treeH = Math.max(1, Math.min(Math.round(treeW * TREE_BOX_ASPECT), badge.y - treeY - 10));
+  // 主视觉大圣诞树包围盒：以整屏宽（screenW）铺满，水平严格对齐物理中轴（canvasWidth / 2），
+  // 顶部星芒紧承副标题下方（利用 treeBox 上沿光晕留白贴近副标题），底部延伸至距屏底 <= 12%。
+  const treeW = Math.round(screenW * TREE_WIDTH_RATIO);
+  const treeTopInset = Math.round(screenH * 0.015);
+  const treeY = Math.max(screenTop, subTitleBottomY - treeTopInset);
+  const treeBottomTarget = screenBottom - Math.round(screenH * TREE_BOTTOM_MARGIN_RATIO);
+  const treeH = Math.max(1, treeBottomTarget - treeY);
   const tree = {
     x: cx - treeW / 2,
     y: treeY,
     w: treeW,
     h: treeH,
+    bottom: treeY + treeH,
     cx,
     cy: treeY + treeH / 2,
-    widthRatio: treeW / canvasWidth,
-    centerOffsetRatio: Math.abs(cx - canvasWidth / 2) / canvasWidth,
+    widthRatio: treeW / screenW,
+    heightRatio: treeH / screenH,
+    bottomGapRatio: (screenBottom - (treeY + treeH)) / screenH,
+    centerOffsetRatio: Math.abs(cx - canvasWidth / 2) / screenW,
   };
 
-  // 独立单击热区：覆盖树体与安全区空白（严格位于 safeBox 内并留 4du 避让边距，绝不触碰右侧避让区，>= 88×88）
+  // 独立单击热区：覆盖树体与安全区空白（严格位于 safeBox 内并留在平台主按钮上方，绝不触碰右侧避让区，>= 88×88）
   const tapInset = w > MIN_HIT + 12 ? 4 : 0;
-  const tapTop = Math.max(safeBox.top, Math.min(safeBox.bottom - MIN_HIT, Math.round(subTitleBottomY)));
-  const tapH = Math.max(MIN_HIT, safeBox.bottom - tapTop);
+  const tapBottom = Math.min(safeBox.bottom, Math.max(dotsY + 14, safeBox.top + MIN_HIT));
+  const tapTop = Math.max(safeBox.top, Math.min(tapBottom - MIN_HIT, Math.round(subTitleBottomY)));
+  const tapH = Math.max(MIN_HIT, tapBottom - tapTop);
   const tapW = Math.max(MIN_HIT, Math.floor(w - tapInset * 2));
   const tapZone = {
     x: cx - tapW / 2,
@@ -139,8 +172,10 @@ export function computeFeedLayout(box, opts = {}) {
   return {
     box,
     safeBox,
+    screen,
     railY: (box.railY ?? safeBox.bottom) - 6,
     canvasWidth,
+    canvasHeight,
     cx,
     width: w,
     height: h,
@@ -155,6 +190,7 @@ export function computeFeedLayout(box, opts = {}) {
     badgeY,
     badge,
     dotsY,
+    dotsBottom: dotsY + 11,
     dotGap,
     hitRects: [
       { id: 'feed-tree', rect: tapZone },
@@ -169,13 +205,27 @@ export function createScene(variant = DEFAULT_COVER) {
   let time = 0;
   let ripples = [];
   let cachedBox = null;
+  let cachedW = 0;
+  let cachedH = 0;
   let cachedLayout = null;
 
   function layout() {
     if (!app || !app.box) return null;
-    if (cachedBox === app.box && cachedLayout) return cachedLayout;
+    const cw = app.canvas?.width || 0;
+    const ch = app.canvas?.height || 0;
+    if (cachedBox === app.box && cachedW === cw && cachedH === ch && cachedLayout) return cachedLayout;
     cachedBox = app.box;
-    cachedLayout = computeFeedLayout(app.box, { canvasWidth: app.W });
+    cachedW = cw;
+    cachedH = ch;
+    const scale = cw > 0 && ch > 0 ? Math.min(cw / app.W, ch / app.H) : 1;
+    const screenWidth = cw > 0 ? cw / scale : app.W;
+    const screenHeight = ch > 0 ? ch / scale : app.H;
+    cachedLayout = computeFeedLayout(app.box, {
+      canvasWidth: app.W,
+      canvasHeight: app.H,
+      screenWidth,
+      screenHeight,
+    });
     return cachedLayout;
   }
 
@@ -280,14 +330,44 @@ export function createScene(variant = DEFAULT_COVER) {
       if (!app) return;
       const sel = getSelection();
       const ly = layout();
-      showSky(ctx, app, sel.palette, time, ly && { ...ly.tapZone, h: ly.badge.y - ly.tapZone.y });
+      showSky(
+        ctx,
+        app,
+        sel.palette,
+        time,
+        ly && {
+          x: ly.screen.left,
+          y: ly.subTitle.bottom,
+          w: ly.screen.w,
+          h: Math.max(1, ly.screen.bottom - ly.subTitle.bottom),
+        }
+      );
       if (!ly) return;
 
       const font = app.font;
       const titleFont = getFontStack('serif');
       const { cx, width, k, title, subTitle, badge, badgeY, dotsY, dotGap } = ly;
 
-      // 1. 顶部详情页同款诱人宣传文案（两行主标题 + 两行副标题，严格水平居中）
+      // 1. 主视觉大圣诞树（整屏铺满，复用 shared/tree-renderer.js renderTreeCanvas 缓存渲染，物理中轴居中）
+      const isPressed = Boolean(press && !press.moved);
+      paintArt(ctx, app, getCurrentTreeSpec(), ly, isPressed);
+
+      // 2. 单击切色星光波纹反馈（纯视觉光效）
+      for (let i = 0; i < ripples.length; i++) {
+        const rp = ripples[i];
+        const prog = Math.min(1, rp.t / RIPPLE_DURATION);
+        const alpha = (1 - prog) * 0.72;
+        const radius = 28 + prog * 156;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(' + rp.rgb + ', ' + alpha.toFixed(2) + ')';
+        ctx.lineWidth = 4.5 * (1 - prog) + 1.2;
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 3. 顶部详情页同款诱人宣传文案（两行主标题 + 两行副标题，严格水平居中并避开避让区）
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -305,34 +385,14 @@ export function createScene(variant = DEFAULT_COVER) {
       }
       ctx.restore();
 
-      // 2. 主视觉大圣诞树（复用 shared/tree-renderer.js renderTreeCanvas 缓存渲染，物理中轴居中）
-      const isPressed = Boolean(press && !press.moved);
-      paintArt(ctx, app, getCurrentTreeSpec(), ly, isPressed);
-
-      // 3. 单击切色星光波纹反馈
-      for (let i = 0; i < ripples.length; i++) {
-        const rp = ripples[i];
-        const prog = Math.min(1, rp.t / RIPPLE_DURATION);
-        const alpha = (1 - prog) * 0.72;
-        const radius = 28 + prog * 156;
-        ctx.save();
-        ctx.strokeStyle = 'rgba(' + rp.rgb + ', ' + alpha.toFixed(2) + ')';
-        ctx.lineWidth = 4.5 * (1 - prog) + 1.2;
-        ctx.beginPath();
-        const edge = Math.acos(Math.min(1, (ly.tapZone.x + ly.tapZone.w - rp.x) / radius));
-        ctx.arc(rp.x, rp.y, radius, edge, Math.PI * 2 - edge);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // 4. 底部紧凑配色指示胶囊 + 6 色点（严格在安全区内居中）
+      // 4. 底部紧凑配色指示胶囊 + 6 色点（严格位于安全区内且停在平台「进入详情」按钮上方）
       const pillW = badge.w;
       const pillH = badge.h;
       ctx.save();
-      ctx.fillStyle = 'rgba(10, 12, 22, 0.56)';
+      ctx.fillStyle = 'rgba(8, 10, 20, 0.78)';
       roundRect(ctx, badge.x, badge.y, pillW, pillH, pillH / 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(' + sel.palette.auraRgb + ', 0.48)';
+      ctx.strokeStyle = 'rgba(' + sel.palette.auraRgb + ', 0.58)';
       ctx.lineWidth = 1.5;
       roundRect(ctx, badge.x, badge.y, pillW, pillH, pillH / 2);
       ctx.stroke();
@@ -358,6 +418,12 @@ export function createScene(variant = DEFAULT_COVER) {
       ctx.fillText(badgeText, groupLeft + dotR * 2 + dotGapPx + measuredW / 2, badgeY, maxTextW);
       ctx.restore();
 
+      const dotsSpanW = (PALETTES.length - 1) * dotGap + 38;
+      const dotsBgH = 26;
+      ctx.save();
+      ctx.fillStyle = 'rgba(8, 10, 20, 0.56)';
+      roundRect(ctx, cx - dotsSpanW / 2, dotsY - dotsBgH / 2, dotsSpanW, dotsBgH, dotsBgH / 2);
+      ctx.fill();
       const startX = cx - ((PALETTES.length - 1) * dotGap) / 2;
       for (let i = 0; i < PALETTES.length; i++) {
         const pal = PALETTES[i];
@@ -375,6 +441,7 @@ export function createScene(variant = DEFAULT_COVER) {
           ctx.stroke();
         }
       }
+      ctx.restore();
     },
   };
 }

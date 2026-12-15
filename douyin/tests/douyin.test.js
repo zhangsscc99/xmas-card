@@ -1862,7 +1862,7 @@ test('Feed 与详情页全屏背景铺满（四角像素非纯黑、非透明，
   }
 });
 
-test('Feed 首帧大圣诞树（无宿主与模拟器安全区）：树体包围盒宽/画布宽 ≥80%、物理中轴偏差 ≤1%、1s 内出画', () => {
+test('Feed 首帧大圣诞树（无宿主、模拟器安全区与真机长屏）：树宽 ≥95%、中轴 ≤1%、树高 ≥65%、树底距屏底 ≤12%、胶囊与主按钮无交集 ≥8px、1s 内出画', () => {
   selectName(DEFAULT_NAME_INDEX);
   selectPalette(DEFAULT_PALETTE_INDEX);
   selectGreeting(0);
@@ -1874,12 +1874,17 @@ test('Feed 首帧大圣诞树（无宿主与模拟器安全区）：树体包围
       screenW: 390,
       screenH: 844,
       box: FALLBACK_BOX,
+      avoidAreasCss: [{ left: 390 * 0.8, top: 0, right: 390, bottom: 844 }],
+      // 按真机/模拟器底栏位置建模「进入详情」平台主按钮（80.0%–84.7% 屏高）
+      primaryBtnCss: { x: 111, y: 844 * 0.80, w: 168, h: 40 },
     },
     {
       name: '无宿主 390×844 (全屏)',
       screenW: 390,
       screenH: 844,
       box: { left: 24, top: 180, right: W - 24, bottom: H - 180, canvasWidth: W },
+      avoidAreasCss: [],
+      primaryBtnCss: { x: 111, y: 844 * 0.80, w: 168, h: 40 },
     },
     {
       name: '模拟器安全区 390×761 (左12 / 右避让61)',
@@ -1890,32 +1895,113 @@ test('Feed 首帧大圣诞树（无宿主与模拟器安全区）：树体包围
         const ox = (390 - W * scale) / 2;
         return {
           left: Math.max(0, (12 - ox) / scale),
-          top: 196,
+          top: 116 / scale,
           right: Math.min(W, (329 - ox) / scale),
-          bottom: 1170,
+          bottom: 620 / scale,
           canvasWidth: W,
         };
       })(),
+      avoidAreasCss: [{ left: 329, top: 356, right: 390, bottom: 658 }],
+      // 模拟器实测平台「进入详情」按钮位置（y = 620.5..657.5 CSS px）
+      primaryBtnCss: { x: 116, y: 620.5, w: 158, h: 37 },
+    },
+    {
+      name: '真机长屏 390×859 (右互动列 65px / 主按钮悬停在 safeArea 内底缘)',
+      screenW: 390,
+      screenH: 859,
+      box: (() => {
+        const scale = Math.min(390 / W, 859 / H);
+        const ox = (390 - W * scale) / 2;
+        const oy = (859 - H * scale) / 2;
+        return {
+          left: Math.max(0, (12 - ox) / scale),
+          top: (68 - oy) / scale,
+          right: Math.min(W, (325 - ox) / scale),
+          bottom: (750 - oy) / scale,
+          canvasWidth: W,
+        };
+      })(),
+      avoidAreasCss: [{ left: 325, top: 360, right: 390, bottom: 765 }],
+      // 真机截图 douyin-feed-real-device.jpg 实测主按钮（80.0%–84.7% 屏高）
+      primaryBtnCss: { x: 108, y: 859 * 0.80, w: 174, h: 40 },
     },
   ];
 
   for (const env of envs) {
     const scale = Math.min(env.screenW / W, env.screenH / H);
     const ox = (env.screenW - W * scale) / 2;
-    const ly = computeFeedLayout(env.box, { canvasWidth: W });
+    const oy = (env.screenH - H * scale) / 2;
+    const screenWidth = env.screenW / scale;
+    const screenHeight = env.screenH / scale;
+    const ly = computeFeedLayout(env.box, {
+      canvasWidth: W,
+      canvasHeight: H,
+      screenWidth,
+      screenHeight,
+    });
 
-    // 1. 布局树体包围盒在设计坐标与物理画布像素中宽占比均 >= 80%，中轴偏差 <= 1%
-    const designWidthRatio = ly.tree.w / W;
+    // 1. 树体包围盒宽 >= 95% 画布宽，水平中心偏差 <= 1%，树高 >= 65%，树底距屏底 <= 12%
     const screenTreeW = ly.tree.w * scale;
+    const screenTreeH = ly.tree.h * scale;
     const screenWidthRatio = screenTreeW / env.screenW;
+    const screenHeightRatio = screenTreeH / env.screenH;
+    const screenTreeTop = oy + ly.tree.y * scale;
+    const screenTreeBottom = oy + (ly.tree.y + ly.tree.h) * scale;
+    const bottomGapRatio = (env.screenH - screenTreeBottom) / env.screenH;
     const screenTreeCx = ox + (ly.tree.x + ly.tree.w / 2) * scale;
     const centerOffsetRatio = Math.abs(screenTreeCx - env.screenW / 2) / env.screenW;
 
-    assert.ok(designWidthRatio >= 0.80, `[${env.name}] 设计树宽占比 ${(designWidthRatio * 100).toFixed(2)}% < 80%`);
-    assert.ok(screenWidthRatio >= 0.80, `[${env.name}] 画布像素树宽占比 ${(screenWidthRatio * 100).toFixed(2)}% < 80%`);
+    assert.ok(screenWidthRatio >= 0.95, `[${env.name}] 画布像素树宽占比 ${(screenWidthRatio * 100).toFixed(2)}% < 95%`);
     assert.ok(centerOffsetRatio <= 0.01, `[${env.name}] 树水平中心偏差 ${(centerOffsetRatio * 100).toFixed(3)}% > 1%`);
+    assert.ok(screenHeightRatio >= 0.65, `[${env.name}] 树高占屏 ${(screenHeightRatio * 100).toFixed(2)}% < 65%`);
+    assert.ok(bottomGapRatio <= 0.12 && bottomGapRatio >= 0, `[${env.name}] 树底距屏底 ${(bottomGapRatio * 100).toFixed(2)}% > 12%`);
+    assert.ok(screenTreeTop > 0, `[${env.name}] 树顶越出屏幕上沿: ${screenTreeTop}`);
 
-    // 2. 实际调用 shared/tree-renderer.js renderTreeCanvas 渲染透明树层并验证实渲染像素包围盒与出画耗时
+    // 2. 胶囊与平台「进入详情」主按钮无交集且间距 >= 8 CSS px（含下方 6 色点）
+    const badgeCss = {
+      x: ox + ly.badge.x * scale,
+      y: oy + ly.badge.y * scale,
+      w: ly.badge.w * scale,
+      h: ly.badge.h * scale,
+    };
+    const controlsClusterCss = {
+      x: badgeCss.x,
+      y: badgeCss.y,
+      w: badgeCss.w,
+      h: oy + ly.dotsBottom * scale - badgeCss.y,
+    };
+    assert.equal(
+      rectsOverlap(badgeCss, env.primaryBtnCss),
+      false,
+      `[${env.name}] 配色胶囊与平台主按钮重叠: ${JSON.stringify({ badgeCss, primaryBtnCss: env.primaryBtnCss })}`
+    );
+    assert.equal(
+      rectsOverlap(controlsClusterCss, env.primaryBtnCss),
+      false,
+      `[${env.name}] 配色胶囊+色点组与平台主按钮重叠`
+    );
+    const badgeGapCss = env.primaryBtnCss.y - (badgeCss.y + badgeCss.h);
+    const dotsGapCss = env.primaryBtnCss.y - (controlsClusterCss.y + controlsClusterCss.h);
+    assert.ok(badgeGapCss >= 8, `[${env.name}] 胶囊与主按钮间距 ${badgeGapCss.toFixed(2)}px < 8px`);
+    assert.ok(dotsGapCss >= 8, `[${env.name}] 色点底缘与主按钮间距 ${dotsGapCss.toFixed(2)}px < 8px`);
+
+    // 3. 命中区 >= 88×88 且不进入 avoidAreas
+    for (const hit of ly.hitRects) {
+      assert.ok(hit.rect.w >= MIN_HIT && hit.rect.h >= MIN_HIT, `[${env.name}] ${hit.id} 命中区不足 88×88`);
+      assert.ok(rectInsideBox(hit.rect, env.box), `[${env.name}] ${hit.id} 越出安全区`);
+      const hitCss = {
+        x: ox + hit.rect.x * scale,
+        y: oy + hit.rect.y * scale,
+        w: hit.rect.w * scale,
+        h: hit.rect.h * scale,
+      };
+      for (const av of env.avoidAreasCss) {
+        const avRect = { x: av.left, y: av.top, w: av.right - av.left, h: av.bottom - av.top };
+        assert.equal(rectsOverlap(hitCss, avRect), false, `[${env.name}] ${hit.id} 落入避让区`);
+      }
+    }
+
+    // 4. 实际调用 shared/tree-renderer.js renderTreeCanvas 渲染透明树层并验证出画耗时 < 1s
     const c = createCanvas(env.screenW, env.screenH);
     const app = createTestHostApp(c, env.box);
     const scene = createFeedScene();

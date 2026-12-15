@@ -1,6 +1,6 @@
-// Feed 专用静态光效。在离屏层一次性合成，详情页继续直接用共享树。
+// Feed 专用静态光效。在整屏离屏层一次性合成，详情页继续直接用共享树。
 import { createPrngFromString } from './shared/prng.js';
-import { showFeedTree } from './stage.js';
+import { measureFeedTree, showFeedTree } from './stage.js';
 import { envelopeSheet } from './envelope-frames.js';
 
 function glow(g, x, y, rx, ry, rgb, power) {
@@ -144,71 +144,73 @@ function dust(g, rand, tree, tint, count) {
   }
 }
 
-// 只在宿主控件出现的高度收光。上下端保持自然的星芒宽度。
-function fadeSides(g, ly) {
-  const { safeBox, tree, railY } = ly;
-  const fade = g.createLinearGradient(safeBox.left, 0, safeBox.right, 0);
-  fade.addColorStop(0, '#000');
-  fade.addColorStop(.1, 'rgba(0,0,0,0)');
-  fade.addColorStop(.9, 'rgba(0,0,0,0)');
-  fade.addColorStop(1, '#000');
+// 仅在副标题上方做轻柔收光，保证标题/副标题对比度 >= 4.5:1；
+// 不再按右侧互动栏缩小或遮罩树体与光效，使圣诞树以整屏宽铺满、底部自然过渡到安全区边缘。
+function softTopAndBottom(g, ly) {
+  const { screen, subTitle } = ly;
+  const fadeBottom = subTitle.bottom + 12;
+  const fadeTop = Math.max(screen.top, subTitle.bottom - 20);
+  g.save();
   g.globalCompositeOperation = 'destination-out';
-  g.fillStyle = fade;
-  if (railY < tree.y + tree.h) {
-    // 向上过渡 60du，避免在互动栏顶端形成横向断层。
-    for (let i = 1; i <= 20; i++) {
-      g.globalAlpha = 1 - i / 21;
-      g.fillRect(tree.x, railY - i * 3, tree.w, 3);
-    }
-    g.globalAlpha = 1;
-    g.fillRect(tree.x, railY, tree.w, tree.h * 2);
+  if (fadeTop > screen.top) {
+    g.fillStyle = '#000';
+    g.fillRect(screen.left, screen.top, screen.w, fadeTop - screen.top);
   }
-  const sides = g.createLinearGradient(tree.x, 0, tree.x + tree.w, 0);
-  sides.addColorStop(0, '#000');
-  sides.addColorStop(.06, 'rgba(0,0,0,0)');
-  sides.addColorStop(.94, 'rgba(0,0,0,0)');
-  sides.addColorStop(1, '#000');
-  g.fillStyle = sides;
-  g.fillRect(tree.x, tree.y, tree.w, tree.h);
-  const edge = g.createLinearGradient(0, tree.y, 0, tree.y + tree.h);
-  edge.addColorStop(0, '#000');
-  edge.addColorStop(.04, 'rgba(0,0,0,0)');
-  edge.addColorStop(.965, 'rgba(0,0,0,0)');
-  edge.addColorStop(1, '#000');
-  g.fillStyle = edge;
-  g.fillRect(tree.x, tree.y, tree.w, tree.h);
+  const topGrad = g.createLinearGradient(0, fadeTop, 0, fadeBottom);
+  topGrad.addColorStop(0, '#000');
+  topGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = topGrad;
+  g.fillRect(screen.left, fadeTop, screen.w, fadeBottom - fadeTop);
+
+  // 屏幕底缘 2.5% 柔顺淡出，避免任何硬切边
+  const botStart = screen.bottom - screen.h * 0.025;
+  const botGrad = g.createLinearGradient(0, botStart, 0, screen.bottom);
+  botGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  botGrad.addColorStop(1, '#000');
+  g.fillStyle = botGrad;
+  g.fillRect(screen.left, botStart, screen.w, screen.bottom - botStart);
+  g.restore();
 }
 
 export function feedViewport(tree) {
-  // 共享布局 390px 宽时上下保留 168 + 144px，按实际可用高度烘焙。
-  return { stageH: Math.min(724, 312 + Math.round(tree.h * 366.6 / tree.w)) };
+  // 共享布局 390px 宽时上下保留 168 + 144px，允许按实际可用高度烘焙至完整 844 竖屏原比例大树。
+  return { stageH: Math.min(844, 312 + Math.round(tree.h * 366.6 / tree.w)) };
+}
+
+// 共享树体内部 treeBox 左右各有约 4.5% 透明留边，稍微外扩绘制目标使真实发光树冠逼近整屏宽。
+export function feedTreeRenderRect(ly) {
+  const { tree, screen, cx } = ly;
+  const w = Math.round(screen.w * 1.045);
+  return { x: cx - w / 2, y: tree.y, w, h: tree.h, cx, cy: tree.cy };
 }
 
 function compose(g, app, model, ly, variant, sheet) {
-  const { tree, cx } = ly;
-  const { w, h, y } = tree;
+  const { screen, cx } = ly;
+  const renderRect = feedTreeRenderRect(ly);
   const tint = model.palette.foliageMid.join(',');
   const rand = createPrngFromString('feed/' + model.card.seed);
-  const options = feedViewport(tree);
-  // 与共享树体的顶饰中心对齐，含上留白 0.176、下留白 0.112。
+  const options = feedViewport(renderRect);
+  const { renderedBox } = measureFeedTree(app, model, renderRect, options);
+  const { w, h, y } = renderedBox;
+  // 与共享树体的顶饰中心精确对齐，含上留白 0.176、下留白 0.112。
   const starY = y + h * (0.176 - 0.056 * 0.92) / 1.288;
   g.save();
   g.globalCompositeOperation = 'lighter';
-  glow(g, cx, y + h * .56, w * .52, h * .5, model.palette.foliageDeep.join(','), .42);
-  glow(g, cx, y + h * .93, w * .43, h * .065, tint, .32);
-  if (variant === 'c') aurora(g, rand, cx, starY, w, h, tint);
-  dust(g, rand, tree, tint, variant === 'c' ? 640 : 240);
-  trails(g, cx, starY, w, rand);
+  glow(g, cx, y + h * .56, screen.w * .55, h * .52, model.palette.foliageDeep.join(','), .44);
+  glow(g, cx, y + h * .93, screen.w * .48, h * .09, tint, .36);
+  if (variant === 'c') aurora(g, rand, cx, starY, screen.w, h, tint);
+  dust(g, rand, { cx, w: screen.w, y, h }, tint, variant === 'c' ? 680 : 260);
+  trails(g, cx, starY, screen.w * .98, rand);
   glow(g, cx, starY, 128, 105, '255,180,44', .66);
   glow(g, cx, starY, 60, 60, '255,210,90', .82);
   g.globalCompositeOperation = 'source-over';
-  showFeedTree(g, app, model, tree, options);
+  showFeedTree(g, app, model, renderRect, options);
   g.globalCompositeOperation = 'lighter';
   g.globalAlpha = .14;
-  showFeedTree(g, app, model, tree, options);
+  showFeedTree(g, app, model, renderRect, options);
   g.globalAlpha = 1;
   g.globalCompositeOperation = 'source-over';
-  if (model.topperType === 'star5') crown(g, cx, starY, 43);
+  if (model.topperType === 'star5') crown(g, cx, starY, 44);
   if (sheet?.width) {
     g.translate(cx - w * .269, starY + h * .217);
     g.scale(.85, .85);
@@ -217,25 +219,24 @@ function compose(g, app, model, ly, variant, sheet) {
     g.drawImage(sheet, 0, 0, 422, 418, -101, -119, 202, 200);
   }
   g.restore();
-  fadeSides(g, ly);
+  softTopAndBottom(g, ly);
 }
 
 export function createFeedArt(variant) {
   let layer, previousLayout, previousModel, previousWidth;
   return function paint(ctx, app, model, ly, pressed) {
     const sheet = variant === 'b' ? envelopeSheet('champagne') : null;
-    const { tree } = ly;
-    const scale = Math.min(app.canvas.width / app.W, app.canvas.height / app.H);
-    const width = Math.round(tree.w * scale);
-    const height = Math.max(1, Math.round(tree.h * scale));
+    const width = Math.max(1, app.canvas.width);
+    const height = Math.max(1, app.canvas.height);
     if (ly !== previousLayout || previousModel !== model || previousWidth !== sheet?.width || layer?.width !== width || layer.height !== height) {
       if (!layer) layer = document.createElement('canvas');
       layer.width = width;
       layer.height = height;
       const g = layer.getContext('2d');
       g.save();
-      g.scale(width / tree.w, height / tree.h);
-      g.translate(-tree.x, -tree.y);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, width, height);
+      app.applyDesignTransform(g);
       compose(g, app, model, ly, variant, sheet);
       g.restore();
       previousLayout = ly;
@@ -243,9 +244,18 @@ export function createFeedArt(variant) {
       previousWidth = sheet?.width;
     }
     ctx.save();
-    ctx.translate(tree.cx, tree.cy);
-    if (pressed) ctx.scale(.985, .985);
-    ctx.drawImage(layer, -tree.w / 2, -tree.h / 2, tree.w, tree.h);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (pressed) {
+      const scale = Math.min(width / app.W, height / app.H);
+      const ox = (width - app.W * scale) / 2;
+      const oy = (height - app.H * scale) / 2;
+      const px = ox + ly.tree.cx * scale;
+      const py = oy + ly.tree.cy * scale;
+      ctx.translate(px, py);
+      ctx.scale(.985, .985);
+      ctx.translate(-px, -py);
+    }
+    ctx.drawImage(layer, 0, 0);
     ctx.restore();
   };
 }

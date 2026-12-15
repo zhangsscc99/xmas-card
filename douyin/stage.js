@@ -74,7 +74,7 @@ export function bakeFeedTree(canvas, model, width = FEED_TREE_STAGE.width, heigh
   return { layout, cssW: w, cssH: h };
 }
 
-export function showFeedTree(ctx, app, model, destRect, opts = {}) {
+export function measureFeedTree(app, model, destRect, opts = {}) {
   const cssW = Math.max(300, Math.round(opts.stageW || FEED_TREE_STAGE.width));
   const cssH = Math.max(500, Math.round(opts.stageH || FEED_TREE_STAGE.height));
   const dpr = Math.min(window.devicePixelRatio || app?.dpr || 1, 2);
@@ -92,12 +92,31 @@ export function showFeedTree(ctx, app, model, destRect, opts = {}) {
   }
   const tb = entry.layout.treeBox;
   const scale = Math.min(destRect.w / tb.width, destRect.h / tb.height);
-  const drawW = entry.cssW * scale;
-  const drawH = entry.cssH * scale;
   const renderedW = tb.width * scale;
   const renderedH = tb.height * scale;
   const destCx = destRect.x + destRect.w / 2;
   const destCy = destRect.y + destRect.h / 2;
+  return {
+    entry,
+    scale,
+    renderedBox: {
+      x: destCx - renderedW / 2,
+      y: destCy - renderedH / 2,
+      w: renderedW,
+      h: renderedH,
+      cx: destCx,
+      cy: destCy,
+    },
+  };
+}
+
+export function showFeedTree(ctx, app, model, destRect, opts = {}) {
+  const { entry, scale, renderedBox } = measureFeedTree(app, model, destRect, opts);
+  const tb = entry.layout.treeBox;
+  const drawW = entry.cssW * scale;
+  const drawH = entry.cssH * scale;
+  const destCx = renderedBox.cx;
+  const destCy = renderedBox.cy;
   const tbCx = (tb.left + tb.right) / 2;
   const tbCy = (tb.top + tb.bottom) / 2;
   const drawX = destCx - tbCx * scale;
@@ -125,14 +144,7 @@ export function showFeedTree(ctx, app, model, destRect, opts = {}) {
 
   return {
     layout: entry.layout,
-    renderedBox: {
-      x: destCx - renderedW / 2,
-      y: destCy - renderedH / 2,
-      w: renderedW,
-      h: renderedH,
-      cx: destCx,
-      cy: destCy,
-    },
+    renderedBox,
   };
 }
 
